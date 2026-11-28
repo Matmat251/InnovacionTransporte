@@ -201,12 +201,20 @@ public class AuthAndUsersController {
         return new UserSummary(id, body.username().trim(), body.fullName().trim(), body.role());
     }
 
+    // shortcut: in-memory per-instance lockout map, move to shared store if horizontally scaled
     private void recordFailedLogin(String key) {
+        Instant now = Instant.now();
+        if (failedLogins.size() > 1000) {
+            failedLogins.entrySet().removeIf(e -> e.getValue().lockedUntil() != null && !e.getValue().lockedUntil().isAfter(now));
+            if (failedLogins.size() > 5000) {
+                failedLogins.clear();
+            }
+        }
         failedLogins.compute(key, (k, existing) -> {
-            int nextCount = (existing == null || (existing.lockedUntil() != null && !existing.lockedUntil().isAfter(Instant.now())))
+            int nextCount = (existing == null || (existing.lockedUntil() != null && !existing.lockedUntil().isAfter(now)))
                     ? 1
                     : existing.attempts() + 1;
-            Instant until = nextCount >= MAX_FAILED_ATTEMPTS ? Instant.now().plus(LOCK_MINUTES, ChronoUnit.MINUTES) : null;
+            Instant until = nextCount >= MAX_FAILED_ATTEMPTS ? now.plus(LOCK_MINUTES, ChronoUnit.MINUTES) : null;
             return new FailedLoginState(nextCount, until);
         });
     }

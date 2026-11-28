@@ -31,18 +31,18 @@
     "route_LIM-TRM-01"
   ],
   "featureImportances": {
-    "planned_duration_minutes": 0.0235,
-    "departure_hour": 0.0169,
-    "day_of_week": 0.0151,
-    "max_precipitation_mm": 0.2723,
-    "max_precipitation_prob_pct": 0.2422,
-    "min_temperature_c": 0.0654,
-    "max_wind_kmh": 0.0876,
-    "min_visibility_m": 0.2351,
-    "route_LIM-HYO-01": 0.0097,
-    "route_HYO-LIM-01": 0.0276,
-    "route_HYO-LIM-ALT-01": 0.0021,
-    "route_LIM-TRM-01": 0.0026
+    "planned_duration_minutes": 0.0299,
+    "departure_hour": 0.017,
+    "day_of_week": 0.0156,
+    "max_precipitation_mm": 0.2747,
+    "max_precipitation_prob_pct": 0.2405,
+    "min_temperature_c": 0.0608,
+    "max_wind_kmh": 0.0901,
+    "min_visibility_m": 0.2309,
+    "route_LIM-HYO-01": 0.0102,
+    "route_HYO-LIM-01": 0.0235,
+    "route_HYO-LIM-ALT-01": 0.0034,
+    "route_LIM-TRM-01": 0.0035
   },
   "datasetSha256": "9a2c77ce5fe125479a6208d44f0fc603715efc125d149a41d6215b4ebb1d7eea",
   "sampleCounts": {
@@ -249,5 +249,5 @@
       }
     }
   },
-  "trainedAtUtc": "2026-11-21T01:05:10.755795+00:00"
+  "trainedAtUtc": "2026-11-28T02:20:35.830647+00:00"
 }

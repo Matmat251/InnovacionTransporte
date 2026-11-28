@@ -36,3 +36,4 @@ services/risk/artifacts/*.joblib
 .vscode/
 .DS_Store
 Thumbs.db
+graphify-out/
