@@ -143,3 +143,48 @@ def test_reproducible_demo_training_is_deterministic() -> None:
     assert meta_a["metrics"] == meta_b["metrics"]
     assert meta_a["sampleCounts"]["train"] > 0
     assert meta_a["sampleCounts"]["test"] > 0
+
+
+def test_train_from_real_csv_dataset(tmp_path) -> None:
+    import csv
+    from datetime import datetime, timedelta, timezone
+
+    csv_file = tmp_path / "real_trips.csv"
+    base = datetime(2026, 8, 1, 10, 0, tzinfo=timezone.utc)
+    routes = ["LIM-HYO-01", "HYO-LIM-01", "HYO-LIM-ALT-01", "LIM-TRM-01"]
+    with csv_file.open("w", encoding="utf-8", newline="") as handle:
+        writer = csv.DictWriter(
+            handle,
+            fieldnames=[
+                "routeCode",
+                "scheduledDepartureUtc",
+                "plannedDurationMinutes",
+                "actualDelayMinutes",
+                "maxPrecipitationMm",
+                "maxPrecipitationProbabilityPct",
+                "minTemperatureC",
+                "maxWindKmh",
+                "minVisibilityMeters",
+            ],
+        )
+        writer.writeheader()
+        for i in range(60):
+            severe = i % 3 == 0
+            writer.writerow(
+                {
+                    "routeCode": routes[i % len(routes)],
+                    "scheduledDepartureUtc": (base + timedelta(hours=6 * i)).isoformat(),
+                    "plannedDurationMinutes": 480,
+                    "actualDelayMinutes": 68 if severe else 10,
+                    "maxPrecipitationMm": 14.0 if severe else 0.5,
+                    "maxPrecipitationProbabilityPct": 90 if severe else 20,
+                    "minTemperatureC": 0.5 if severe else 11.0,
+                    "maxWindKmh": 38.0 if severe else 14.0,
+                    "minVisibilityMeters": 1100 if severe else 9500,
+                }
+            )
+
+    _, meta = train_demo_models(seed=42, delay_threshold_minutes=30, save_artifacts=False, real_csv_path=csv_file)
+    assert meta["datasetSource"] == "REAL_CSV"
+    assert meta["sampleCounts"]["total"] == 60
+    assert meta["metrics"][meta["selectedCandidate"]]["rocAuc"] >= 0.90

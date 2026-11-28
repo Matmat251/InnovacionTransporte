@@ -5,9 +5,23 @@ import test from 'node:test';
 
 const webRoot = path.resolve(import.meta.dirname, '..');
 
+function readAllFiles(dir, ext) {
+  let out = '';
+  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+    const full = path.join(dir, entry.name);
+    if (entry.isDirectory()) {
+      out += '\n' + readAllFiles(full, ext);
+    } else if (entry.name.endsWith(ext)) {
+      out += '\n' + fs.readFileSync(full, 'utf8');
+    }
+  }
+  return out;
+}
+
 test('portal aplica diseño Stitch AndesRoute Central con etiquetas y 4 bloques operativos', () => {
-  const html = fs.readFileSync(path.join(webRoot, 'src/app/app.component.html'), 'utf8');
-  const ts = fs.readFileSync(path.join(webRoot, 'src/app/app.component.ts'), 'utf8');
+  const srcApp = path.join(webRoot, 'src/app');
+  const html = readAllFiles(srcApp, '.html');
+  const ts = readAllFiles(srcApp, '.ts');
   assert.match(html, /AndesRoute/);
   assert.match(html, /PE-22/);
   assert.doesNotMatch(html, /\bDemo\b|Simulador|Simular|Simulación|SIMULADA|Demo2026!/);
@@ -21,6 +35,8 @@ test('portal aplica diseño Stitch AndesRoute Central con etiquetas y 4 bloques 
   assert.match(html, /Copiloto Groq IA/);
   assert.match(html, /Imprimir comprobante/);
   assert.match(html, /Métricas MLOps/);
+  assert.match(html, /Observabilidad y Resiliencia/);
+  assert.match(html, /Exportar Dataset ML/);
   assert.match(html, /Bitácora de Auditoría/);
   assert.match(html, /Exportar CSV/);
   assert.match(html, /4\. Control de contingencias/);
@@ -32,12 +48,15 @@ test('portal aplica diseño Stitch AndesRoute Central con etiquetas y 4 bloques 
   assert.match(html, /Idempotency-Key/);
 });
 
-test('proxy y nginx reenvían /api/v1 hacia el backend del mismo origen', () => {
+test('proxy y nginx reenvían /api/v1 y aplican cabeceras de seguridad OWASP', () => {
   const proxyConf = JSON.parse(fs.readFileSync(path.join(webRoot, 'proxy.conf.json'), 'utf8'));
   assert.ok(proxyConf['/api/v1']);
   const nginxConf = fs.readFileSync(path.join(webRoot, 'nginx.conf'), 'utf8');
   assert.match(nginxConf, /location \/api\/v1\//);
   assert.match(nginxConf, /location = \/healthz/);
+  assert.match(nginxConf, /X-Content-Type-Options/);
+  assert.match(nginxConf, /X-Frame-Options/);
+  assert.match(nginxConf, /Content-Security-Policy/);
 });
 
 test('compilación Angular genera dist/web/browser/index.html con tokens Tailwind de Stitch', () => {

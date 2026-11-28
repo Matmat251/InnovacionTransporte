@@ -1,0 +1,109 @@
+<section class="flex flex-col gap-space-lg">
+  <article class="bg-surface-container-lowest rounded-xl p-space-lg border border-outline-variant/40 shadow-sm">
+    <h1 class="text-xl font-semibold text-primary mb-1">Programación y Asignación de Flota — Corredor Central</h1>
+    <p class="text-xs text-secondary mb-4">Despacho cronológico en hora Perú, tiempos de preparación y estado de flota</p>
+    <div class="overflow-x-auto">
+      <table class="w-full text-xs text-left">
+        <thead class="bg-surface-container-low text-secondary uppercase text-[10px]">
+          <tr><th class="p-2.5">Ruta</th><th class="p-2.5">Bus</th><th class="p-2.5">Salida (PE)</th><th class="p-2.5">Llegada (PE)</th><th class="p-2.5">Ocupación</th><th class="p-2.5">Estado / Verificación</th></tr>
+        </thead>
+        <tbody>
+          <tr *ngFor="let t of state.trips" class="border-b border-outline-variant/30">
+            <td class="p-2.5 font-semibold text-primary">{{ t.routeCode }} — {{ t.routeName }}</td>
+            <td class="p-2.5 font-mono">{{ t.busPlate }} ({{ t.enabledSeats }} as.)</td>
+            <td class="p-2.5 font-mono">{{ state.formatPeruTime(t.scheduledDepartureUtc) }}</td>
+            <td class="p-2.5 font-mono">{{ state.formatPeruTime(t.scheduledArrivalUtc) }}</td>
+            <td class="p-2.5 font-mono">{{ t.soldTicketsCount }}/{{ t.enabledSeats }} · {{ t.parcelCount }} enc.</td>
+            <td class="p-2.5">
+              <span class="px-2 py-0.5 rounded text-[10px] font-bold bg-surface-container text-primary mr-1">[{{ t.status }}]</span>
+              <span class="px-2 py-0.5 rounded text-[10px] font-bold" [ngClass]="t.roadStatusVerified ? 'bg-emerald-100 text-emerald-900' : 'bg-amber-100 text-amber-900'">
+                [{{ t.roadStatusVerified ? 'Vigente' : 'Por verificar' }}]
+              </span>
+            </td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+  </article>
+
+  <div class="grid grid-cols-1 lg:grid-cols-2 gap-space-lg">
+    <article class="bg-surface-container-lowest rounded-xl p-space-lg border border-outline-variant/40 shadow-sm">
+      <h2 class="text-base font-semibold text-primary mb-3">Flota de Buses</h2>
+      <table class="w-full text-xs text-left">
+        <thead class="bg-surface-container-low text-secondary uppercase text-[10px]">
+          <tr><th class="p-2">Placa</th><th class="p-2">Asientos Hab.</th><th class="p-2">Carga kg</th><th class="p-2">Terminal</th><th class="p-2">Estado</th></tr>
+        </thead>
+        <tbody>
+          <tr *ngFor="let b of state.buses" class="border-b border-outline-variant/30">
+            <td class="p-2 font-mono font-bold text-primary">{{ b.plate }}</td>
+            <td class="p-2 font-mono">{{ b.enabledSeats }}</td>
+            <td class="p-2 font-mono">{{ b.cargoCapacityKg }}</td>
+            <td class="p-2 font-mono">{{ b.currentTerminalCode }}</td>
+            <td class="p-2 font-semibold">{{ b.status }}</td>
+          </tr>
+        </tbody>
+      </table>
+    </article>
+
+    <article class="bg-surface-container-lowest rounded-xl p-space-lg border border-outline-variant/40 shadow-sm" *ngIf="state.selectedTrip as trip">
+      <h2 class="text-base font-semibold text-primary mb-3">Registrar Tiempos Reales del Viaje ({{ trip.routeCode }})</h2>
+      <form class="flex flex-col gap-2.5" (ngSubmit)="state.saveActualTimes()">
+        <input type="text" [(ngModel)]="state.actualTimesForm.actualDepartureUtc" name="actualDep" placeholder="Salida real UTC ISO (ej. 2026-11-20T12:45:00Z)" required class="h-9 px-3 rounded-lg bg-surface-container-low text-xs font-mono" />
+        <input type="text" [(ngModel)]="state.actualTimesForm.actualArrivalUtc" name="actualArr" placeholder="Llegada real UTC ISO (ej. 2026-11-20T21:10:00Z)" required class="h-9 px-3 rounded-lg bg-surface-container-low text-xs font-mono" />
+        <input type="text" [(ngModel)]="state.actualTimesForm.incidentNotes" name="incidentNotes" placeholder="Notas de incidencia en ruta" class="h-9 px-3 rounded-lg bg-surface-container-low text-xs" />
+        <button type="submit" [disabled]="state.busy" class="h-9 rounded-lg bg-primary text-on-primary text-xs font-semibold">Guardar Horarios Reales</button>
+      </form>
+    </article>
+  </div>
+
+  <div class="grid grid-cols-1 lg:grid-cols-2 gap-space-lg">
+    <article *ngIf="state.isAdmin" class="bg-surface-container-lowest rounded-xl p-space-lg border border-outline-variant/40 shadow-sm">
+      <div class="flex items-center justify-between mb-3">
+        <h2 class="text-base font-semibold text-primary">Registrar Bus en Flota</h2>
+        <span class="px-2 py-0.5 rounded bg-indigo-50 text-indigo-800 text-[10px] font-bold">[Solo ADMIN]</span>
+      </div>
+      <form class="grid grid-cols-2 gap-2" (ngSubmit)="state.createBus()">
+        <input type="text" [(ngModel)]="state.busForm.plate" name="busPlate" placeholder="Placa (ej. D5T-888)" required class="h-9 px-3 rounded-lg bg-surface-container-low text-xs font-mono" />
+        <input type="text" [(ngModel)]="state.busForm.model" name="busModel" placeholder="Modelo" required class="h-9 px-3 rounded-lg bg-surface-container-low text-xs" />
+        <input type="number" [(ngModel)]="state.busForm.seatCapacity" name="busSeats" placeholder="Asientos" required class="h-9 px-3 rounded-lg bg-surface-container-low text-xs font-mono" />
+        <input type="number" [(ngModel)]="state.busForm.cargoCapacityKg" name="busCargo" placeholder="Carga kg" required class="h-9 px-3 rounded-lg bg-surface-container-low text-xs font-mono" />
+        <select [(ngModel)]="state.busForm.homeTerminalCode" name="busTerminal" class="col-span-2 h-9 px-3 rounded-lg bg-surface-container-low text-xs">
+          <option value="LIM-YERB">Terminal Yerbateros (LIM-YERB)</option>
+          <option value="HYO-TERM">Terminal Huancayo (HYO-TERM)</option>
+          <option value="LMC-TERM">Terminal La Merced - Chanchamayo (LMC-TERM)</option>
+        </select>
+        <button type="submit" [disabled]="state.busy" class="col-span-2 h-9 rounded-lg bg-primary text-on-primary text-xs font-semibold">Registrar Bus</button>
+      </form>
+    </article>
+
+    <article *ngIf="state.isAdmin" class="bg-surface-container-lowest rounded-xl p-space-lg border border-outline-variant/40 shadow-sm">
+      <div class="flex items-center justify-between mb-3">
+        <h2 class="text-base font-semibold text-primary">Programar Nuevo Viaje</h2>
+        <span class="px-2 py-0.5 rounded bg-indigo-50 text-indigo-800 text-[10px] font-bold">[Solo ADMIN]</span>
+      </div>
+      <form class="grid grid-cols-2 gap-2" (ngSubmit)="state.createTrip()">
+        <select [(ngModel)]="state.tripForm.routeCode" name="tripRoute" class="h-9 px-2.5 rounded-lg bg-surface-container-low text-xs">
+          <option *ngFor="let r of state.routesList" [value]="r.code">{{ r.code }} — {{ r.name }}</option>
+        </select>
+        <select [(ngModel)]="state.tripForm.busId" name="tripBus" class="h-9 px-2.5 rounded-lg bg-surface-container-low text-xs">
+          <option *ngFor="let b of state.buses" [value]="b.id">{{ b.plate }} ({{ b.enabledSeats }} as.)</option>
+        </select>
+        <input type="text" [(ngModel)]="state.tripForm.scheduledDepartureUtc" name="tripDep" placeholder="Salida UTC ISO" required class="h-9 px-2.5 rounded-lg bg-surface-container-low text-xs font-mono" />
+        <input type="text" [(ngModel)]="state.tripForm.scheduledArrivalUtc" name="tripArr" placeholder="Llegada UTC ISO" required class="h-9 px-2.5 rounded-lg bg-surface-container-low text-xs font-mono" />
+        <input type="number" step="0.01" [(ngModel)]="state.tripForm.baseFarePen" name="tripFare" placeholder="Tarifa S/" required class="h-9 px-2.5 rounded-lg bg-surface-container-low text-xs font-mono" />
+        <input type="number" [(ngModel)]="state.tripForm.turnaroundMinutes" name="tripTurn" placeholder="Prep min" required class="h-9 px-2.5 rounded-lg bg-surface-container-low text-xs font-mono" />
+        <button type="submit" [disabled]="state.busy" class="col-span-2 h-9 rounded-lg bg-primary text-on-primary text-xs font-semibold">Programar Viaje y Generar Asientos</button>
+      </form>
+    </article>
+
+    <article *ngIf="!state.isAdmin" class="lg:col-span-2 bg-surface-container-low rounded-xl p-space-md border border-outline-variant/40 flex flex-wrap items-center justify-between gap-3">
+      <div>
+        <span class="px-2 py-0.5 rounded bg-amber-100 text-amber-900 text-[10px] font-bold mr-2">[Restringido a ADMIN]</span>
+        <span class="text-xs text-secondary">El alta de buses, programación de nuevos viajes y creación de usuarios están bloqueados para el rol <strong>OPERADOR</strong> en API y UI.</span>
+      </div>
+      <button type="button" (click)="state.testOperatorForbidden()" class="px-3 py-1.5 rounded-lg border border-outline-variant bg-surface-container-lowest text-xs font-semibold text-primary">
+        Probar bloqueo en backend (403)
+      </button>
+    </article>
+  </div>
+</section>

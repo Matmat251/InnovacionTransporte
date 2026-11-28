@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import csv
 import hashlib
 import json
 import os
@@ -143,6 +144,42 @@ def generate_demo_dataset(
     return X, delays, timestamps, digest
 
 
+def load_real_csv_dataset(csv_path: Path) -> tuple[np.ndarray, np.ndarray, list[datetime], str]:
+    """Carga un CSV anonimizado de viajes reales (sin PII) ordenado cronológicamente."""
+    with csv_path.open("r", encoding="utf-8-sig", newline="") as handle:
+        raw_rows = list(csv.DictReader(handle))
+
+    if len(raw_rows) < 40:
+        raise ValueError(f"Se requieren al menos 40 registros reales para entrenar (actual={len(raw_rows)}).")
+
+    parsed: list[tuple[datetime, list[float], float]] = []
+    for row in raw_rows:
+        dep_raw = row["scheduledDepartureUtc"].strip().replace("Z", "+00:00")
+        dep_utc = datetime.fromisoformat(dep_raw)
+        if dep_utc.tzinfo is None:
+            dep_utc = dep_utc.replace(tzinfo=timezone.utc)
+        dep_pe = dep_utc - timedelta(hours=5)
+        feat = encode_features(
+            route_code=row["routeCode"].strip(),
+            planned_duration_minutes=float(row["plannedDurationMinutes"]),
+            departure_hour=float(dep_pe.hour),
+            day_of_week=float(dep_pe.weekday()),
+            max_precip_mm=float(row["maxPrecipitationMm"]),
+            max_precip_prob=float(row["maxPrecipitationProbabilityPct"]),
+            min_temp_c=float(row["minTemperatureC"]),
+            max_wind_kmh=float(row["maxWindKmh"]),
+            min_vis_m=float(row["minVisibilityMeters"]),
+        )
+        parsed.append((dep_utc, feat, float(row["actualDelayMinutes"])))
+
+    parsed.sort(key=lambda item: item[0])
+    timestamps = [item[0] for item in parsed]
+    X = np.array([item[1] for item in parsed], dtype=float)
+    delays = np.array([item[2] for item in parsed], dtype=float)
+    digest = hashlib.sha256(X.tobytes() + delays.tobytes()).hexdigest()
+    return X, delays, timestamps, digest
+
+
 def _select_operating_threshold(y_true: np.ndarray, probs: np.ndarray, min_recall: float = 0.88) -> float:
     best_thr = 0.30
     best_score = -1.0
@@ -239,9 +276,15 @@ def train_demo_models(
     seed: int = 42,
     delay_threshold_minutes: int = 30,
     save_artifacts: bool = True,
+    real_csv_path: str | Path | None = None,
 ) -> tuple[dict[str, Any], dict[str, Any]]:
-    """Entrena modelos calibrados multi-ruta con división temporal para umbrales nativos 30 y 60 min."""
-    X, delays, timestamps, dataset_sha256 = generate_demo_dataset(seed=seed)
+    """Entrena modelos calibrados multi-ruta con división temporal (CSV real o sintético)."""
+    if real_csv_path is not None and str(real_csv_path).strip():
+        X, delays, timestamps, dataset_sha256 = load_real_csv_dataset(Path(real_csv_path))
+        dataset_source = "REAL_CSV"
+    else:
+        X, delays, timestamps, dataset_sha256 = generate_demo_dataset(seed=seed)
+        dataset_source = "SYNTHETIC_CALIBRATED"
     split_idx = int(len(X) * 0.75)
     X_train, X_test = X[:split_idx], X[split_idx:]
     d_train, d_test = delays[:split_idx], delays[split_idx:]
@@ -281,6 +324,7 @@ def train_demo_models(
 
     metadata: dict[str, Any] = {
         "mode": os.getenv("RISK_MODEL_MODE", "REAL"),
+        "datasetSource": dataset_source,
         "modelVersion": MODEL_VERSION,
         "selectedCandidate": primary_info["selectedCandidate"],
         "decisionThreshold": primary_info["decisionThreshold"],
@@ -323,7 +367,13 @@ def train_demo_models(
 def main() -> None:
     seed = int(os.getenv("RISK_RANDOM_SEED", "42"))
     threshold = int(os.getenv("APP_DELAY_THRESHOLD_MINUTES", "30"))
-    _, metadata = train_demo_models(seed=seed, delay_threshold_minutes=threshold, save_artifacts=True)
+    real_csv = os.getenv("RISK_REAL_DATASET_CSV")
+    _, metadata = train_demo_models(
+        seed=seed,
+        delay_threshold_minutes=threshold,
+        save_artifacts=True,
+        real_csv_path=real_csv or None,
+    )
     print(json.dumps(metadata, indent=2, ensure_ascii=False))
 
 
