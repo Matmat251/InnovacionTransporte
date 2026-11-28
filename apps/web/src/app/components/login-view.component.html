@@ -1,0 +1,243 @@
+<main class="w-full bg-surface min-h-screen flex items-center justify-center p-space-md sm:p-space-lg">
+  <div class="w-full max-w-5xl flex flex-col items-center gap-space-lg">
+    <header class="w-full flex flex-col sm:flex-row items-center justify-between gap-space-sm px-space-md py-space-sm bg-surface-container-lowest rounded-xl shadow-sm border border-outline-variant/40">
+      <div class="flex items-center gap-space-sm">
+        <span class="inline-flex items-center justify-center w-7 h-7 rounded-lg bg-surface-container text-primary">
+          <span class="material-symbols-outlined text-[18px]">alt_route</span>
+        </span>
+        <span class="text-xs font-medium text-on-surface-variant uppercase tracking-wider">
+          Red Vial Nacional PE-22 • Sistema Centralizado de Control
+        </span>
+      </div>
+      <div class="flex items-center gap-space-md text-secondary text-xs">
+        <div class="flex items-center gap-1.5">
+          <span class="w-2 h-2 rounded-full bg-emerald-600 animate-pulse"></span>
+          <span class="font-semibold text-on-surface">TELEMETRÍA EN LÍNEA</span>
+        </div>
+        <span class="hidden sm:inline text-outline-variant">|</span>
+        <span class="font-mono font-medium">UTC -05:00 LIMA</span>
+        <span class="px-2 py-0.5 rounded bg-emerald-50 text-emerald-800 font-semibold">[Operativo]</span>
+      </div>
+    </header>
+
+    <div class="w-full grid grid-cols-1 lg:grid-cols-12 gap-space-lg items-stretch">
+      <section class="lg:col-span-7 bg-surface-container-lowest rounded-xl shadow-sm border border-outline-variant/40 p-space-lg sm:p-space-xl flex flex-col justify-between gap-space-md">
+        <div>
+          <div class="flex items-start gap-space-md mb-space-lg">
+            <div class="w-12 h-12 rounded-xl bg-primary text-on-primary flex items-center justify-center shadow-sm shrink-0">
+              <span class="material-symbols-outlined text-[28px]">terrain</span>
+            </div>
+            <div class="flex flex-col">
+              <div class="flex items-center gap-2">
+                <h1 class="text-xl text-primary tracking-tight font-semibold">AndesRoute</h1>
+                <span class="px-1.5 py-0.5 rounded text-[10px] font-semibold bg-surface-container-highest text-primary">CENTRAL v4.2</span>
+              </div>
+              <p class="text-xs text-secondary font-medium">Expreso Corredor Central S.A.C. • Troncal Lima – Huancayo</p>
+            </div>
+          </div>
+
+          <div class="mb-space-lg">
+            <label class="block text-[11px] uppercase text-secondary mb-1.5 tracking-wider font-semibold">Módulo Operativo Inicial</label>
+            <div class="grid grid-cols-2 sm:grid-cols-4 gap-1 p-1 bg-surface-container rounded-lg">
+              <button
+                type="button"
+                (click)="state.loginModule = 'riesgo-telemetria'"
+                [class]="state.loginModule === 'riesgo-telemetria' ? 'py-1.5 px-2 rounded text-xs font-semibold bg-surface-container-lowest text-primary shadow-sm' : 'py-1.5 px-2 rounded text-xs font-medium text-secondary hover:text-on-surface'"
+              >
+                Despacho / IA
+              </button>
+              <button
+                type="button"
+                (click)="state.loginModule = 'venta-pasajes'"
+                [class]="state.loginModule === 'venta-pasajes' ? 'py-1.5 px-2 rounded text-xs font-semibold bg-surface-container-lowest text-primary shadow-sm' : 'py-1.5 px-2 rounded text-xs font-medium text-secondary hover:text-on-surface'"
+              >
+                Taquilla
+              </button>
+              <button
+                type="button"
+                (click)="state.loginModule = 'encomiendas-carga'"
+                [class]="state.loginModule === 'encomiendas-carga' ? 'py-1.5 px-2 rounded text-xs font-semibold bg-surface-container-lowest text-primary shadow-sm' : 'py-1.5 px-2 rounded text-xs font-medium text-secondary hover:text-on-surface'"
+              >
+                Encomiendas
+              </button>
+              <button
+                type="button"
+                (click)="state.loginModule = 'programacion-flota'"
+                [class]="state.loginModule === 'programacion-flota' ? 'py-1.5 px-2 rounded text-xs font-semibold bg-surface-container-lowest text-primary shadow-sm' : 'py-1.5 px-2 rounded text-xs font-medium text-secondary hover:text-on-surface'"
+              >
+                Flota
+              </button>
+            </div>
+          </div>
+
+          <div *ngIf="state.errorMessage" class="mb-space-md p-3 rounded-lg bg-error-container text-on-error-container text-xs font-medium flex items-center justify-between" role="alert" aria-live="assertive">
+            <span>{{ state.errorMessage }}</span>
+            <button type="button" class="underline font-semibold" (click)="state.errorMessage = null">Cerrar</button>
+          </div>
+
+          <form class="flex flex-col gap-space-md" (ngSubmit)="state.login()">
+            <div>
+              <label class="block text-xs font-medium text-on-surface mb-1" for="terminal-select">Terminal Operativo / Sede</label>
+              <div class="relative flex items-center">
+                <span class="material-symbols-outlined absolute left-3 text-secondary text-[20px] pointer-events-none">warehouse</span>
+                <select
+                  id="terminal-select"
+                  [(ngModel)]="state.loginTerminal"
+                  name="loginTerminal"
+                  class="w-full h-10 pl-10 pr-4 bg-surface-container-low rounded-lg text-sm text-on-surface outline-none focus:ring-2 focus:ring-primary/20"
+                >
+                  <option value="LIM-YERB">Terminal Terrestre Yerbateros (Lima - Km 03)</option>
+                  <option value="HYO-TERM">Terminal Terrestre Huancayo (Junín - Km 305)</option>
+                  <option value="LMC-TERM">Terminal Terrestre La Merced (Selva Central - Km 310)</option>
+                </select>
+              </div>
+            </div>
+
+            <div>
+              <label class="block text-xs font-medium text-on-surface mb-1" for="username-input">Usuario Operativo</label>
+              <div class="relative flex items-center">
+                <span class="material-symbols-outlined absolute left-3 text-secondary text-[20px] pointer-events-none">badge</span>
+                <input
+                  id="username-input"
+                  type="text"
+                  [(ngModel)]="state.loginForm.username"
+                  name="username"
+                  placeholder="operador.hyo o admin"
+                  required
+                  class="w-full h-10 pl-10 pr-4 bg-surface-container-low rounded-lg text-sm text-on-surface outline-none focus:ring-2 focus:ring-primary/20"
+                />
+              </div>
+            </div>
+
+            <div>
+              <label class="block text-xs font-medium text-on-surface mb-1" for="password-input">Contraseña</label>
+              <div class="relative flex items-center">
+                <span class="material-symbols-outlined absolute left-3 text-secondary text-[20px] pointer-events-none">lock</span>
+                <input
+                  id="password-input"
+                  [type]="state.showPassword ? 'text' : 'password'"
+                  [(ngModel)]="state.loginForm.password"
+                  name="password"
+                  placeholder="••••••••"
+                  required
+                  class="w-full h-10 pl-10 pr-10 bg-surface-container-low rounded-lg text-sm text-on-surface outline-none focus:ring-2 focus:ring-primary/20"
+                />
+                <button
+                  type="button"
+                  (click)="state.showPassword = !state.showPassword"
+                  class="absolute right-2.5 text-secondary hover:text-primary"
+                  aria-label="Mostrar u ocultar contraseña"
+                >
+                  <span class="material-symbols-outlined text-[20px]">{{ state.showPassword ? 'visibility_off' : 'visibility' }}</span>
+                </button>
+              </div>
+            </div>
+
+            <button
+              type="submit"
+              [disabled]="state.busy"
+              class="w-full h-11 rounded-lg bg-primary hover:bg-primary-container text-on-primary text-sm font-semibold flex items-center justify-center gap-2 transition-colors shadow-sm"
+            >
+              <span class="material-symbols-outlined text-[18px]">login</span>
+              <span>{{ state.busy ? 'Validando sesión...' : 'Iniciar Turno Operativo' }}</span>
+            </button>
+          </form>
+        </div>
+
+        <div class="pt-space-md border-t border-outline-variant/40 flex flex-wrap items-center justify-between gap-2">
+          <span class="text-xs text-secondary">Preseleccionar usuario autorizado (ingresa tu contraseña):</span>
+          <div class="flex flex-wrap gap-2">
+            <button type="button" (click)="state.prefillUsername('operador.hyo')" class="px-3 py-1.5 rounded-lg bg-surface-container hover:bg-surface-container-high text-primary text-xs font-semibold">
+              Operador Turno (operador.hyo)
+            </button>
+            <button type="button" (click)="state.prefillUsername('admin')" class="px-3 py-1.5 rounded-lg bg-primary-fixed hover:bg-surface-container-highest text-primary text-xs font-semibold">
+              Administrador Central (admin)
+            </button>
+          </div>
+        </div>
+      </section>
+
+      <aside class="lg:col-span-5 flex flex-col gap-space-md justify-between">
+        <div class="bg-surface-container-lowest rounded-xl shadow-sm border border-outline-variant/40 p-space-lg flex flex-col gap-space-md">
+          <div class="flex items-center justify-between">
+            <div>
+              <span class="text-[10px] uppercase tracking-wider font-semibold text-secondary">Estado Orográfico Corredor Central</span>
+              <h2 class="text-base font-semibold text-primary">Abra de Anticona • Ticlio Pass</h2>
+            </div>
+            <span class="px-2 py-0.5 rounded bg-amber-100 text-amber-900 text-[11px] font-semibold">4,818 msnm</span>
+          </div>
+
+          <div class="grid grid-cols-3 gap-2 text-center">
+            <div class="bg-surface-container-low rounded-lg p-2.5">
+              <span class="block text-[10px] text-secondary uppercase font-semibold">Umbral Retraso</span>
+              <span class="text-sm font-bold font-mono text-primary">&ge; {{ state.systemInfo?.delayThresholdMinutes || 30 }} min</span>
+            </div>
+            <div class="bg-surface-container-low rounded-lg p-2.5">
+              <span class="block text-[10px] text-secondary uppercase font-semibold">Moneda</span>
+              <span class="text-sm font-bold font-mono text-primary">PEN (S/)</span>
+            </div>
+            <div class="bg-surface-container-low rounded-lg p-2.5">
+              <span class="block text-[10px] text-secondary uppercase font-semibold">Tramos Base</span>
+              <span class="text-sm font-bold font-mono text-primary">{{ state.systemInfo?.seededRouteSegments || 24 }} nodos</span>
+            </div>
+          </div>
+
+          <div class="relative pt-2">
+            <div class="absolute top-6 left-4 right-4 h-0.5 bg-surface-container-highest"></div>
+            <div class="grid grid-cols-4 gap-1 relative z-10 text-center">
+              <div class="flex flex-col items-center">
+                <span class="w-5 h-5 rounded-full bg-primary text-on-primary flex items-center justify-center text-[10px] font-bold">1</span>
+                <span class="text-[11px] font-semibold text-on-surface mt-1">Lima</span>
+                <span class="text-[10px] text-secondary font-mono">210m</span>
+              </div>
+              <div class="flex flex-col items-center">
+                <span class="w-5 h-5 rounded-full bg-surface-container-highest text-primary flex items-center justify-center text-[10px] font-bold">2</span>
+                <span class="text-[11px] font-semibold text-on-surface mt-1">Matucana</span>
+                <span class="text-[10px] text-secondary font-mono">2,378m</span>
+              </div>
+              <div class="flex flex-col items-center">
+                <span class="w-5 h-5 rounded-full bg-amber-600 text-on-primary flex items-center justify-center text-[10px] font-bold shadow-sm">3</span>
+                <span class="text-[11px] font-bold text-amber-900 mt-1">Ticlio</span>
+                <span class="text-[10px] text-amber-700 font-mono font-bold">4,818m</span>
+              </div>
+              <div class="flex flex-col items-center">
+                <span class="w-5 h-5 rounded-full bg-primary text-on-primary flex items-center justify-center text-[10px] font-bold">4</span>
+                <span class="text-[11px] font-semibold text-on-surface mt-1">Huancayo</span>
+                <span class="text-[10px] text-secondary font-mono">3,259m</span>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="bg-surface-container-lowest rounded-xl shadow-sm border border-outline-variant/40 p-space-md flex flex-col gap-2">
+          <div class="flex items-center justify-between text-xs text-secondary">
+            <span class="font-semibold uppercase tracking-wider">Estados y Fuentes</span>
+            <span class="font-mono text-primary font-semibold">Open-Meteo · SENAMHI · SUTRAN</span>
+          </div>
+          <div class="flex flex-wrap gap-1.5 text-[11px]">
+            <span class="px-2 py-0.5 rounded bg-emerald-50 text-emerald-800 font-semibold">[Operativo]</span>
+            <span class="px-2 py-0.5 rounded bg-amber-100 text-amber-900 font-semibold">[Por verificar]</span>
+            <span class="px-2 py-0.5 rounded bg-rose-100 text-rose-900 font-semibold">[Información insuficiente]</span>
+          </div>
+        </div>
+
+        <div class="bg-surface-container-low rounded-xl p-space-md flex items-center gap-space-sm border border-outline-variant/40">
+          <span class="material-symbols-outlined text-primary text-[20px] shrink-0">info</span>
+          <p class="text-xs text-secondary">
+            Sesiones internas protegidas con cookie <code class="font-mono">HttpOnly</code>, token CSRF y verificación de roles en backend. El operador confirma cualquier contingencia.
+          </p>
+        </div>
+      </aside>
+    </div>
+
+    <footer class="w-full flex flex-col sm:flex-row items-center justify-between gap-2 px-space-md py-space-sm text-secondary text-xs">
+      <div class="flex items-center gap-1.5">
+        <span class="material-symbols-outlined text-[16px] text-emerald-700">verified_user</span>
+        <span>Portal Interno Operativo • Sin pagos bancarios ni facturación electrónica en MVP</span>
+      </div>
+      <div class="flex items-center gap-3 font-mono">
+        <span>Corredor Lima – Huancayo (PE-22)</span>
+      </div>
+    </footer>
+  </div>
+</main>

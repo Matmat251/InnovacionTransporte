@@ -101,6 +101,11 @@ class OperationalFlowsIntegrationTest {
         assertThat(seatsRes.statusCode()).isEqualTo(200);
         assertThat(objectMapper.readTree(seatsRes.body()).path("seats").size()).isEqualTo(28);
 
+        // Contraseña menor a 8 caracteres debe rechazarse con 400 Bad Request
+        HttpResponse<String> weakPwd = admin.post("/api/v1/users",
+                Map.of("username", "short.pwd", "fullName", "Short Pwd", "role", "OPERADOR", "password", "1234"), null);
+        assertThat(weakPwd.statusCode()).isEqualTo(400);
+
         // Bloqueo temporal (429) tras 5 intentos fallidos consecutivos de login
         CookieManager lockCm = new CookieManager(null, CookiePolicy.ACCEPT_ALL);
         SessionClient brute = new SessionClient("http://127.0.0.1:" + port, HttpClient.newBuilder().cookieHandler(lockCm).build(), lockCm, objectMapper);
@@ -208,13 +213,24 @@ class OperationalFlowsIntegrationTest {
                 Map.of("targetStatus", "ENTREGADA", "notes", "Entregada en terminal"), null);
         assertThat(step2.statusCode()).isEqualTo(200);
 
-        HttpResponse<String> report = op.get("/api/v1/reports/operations");
+        HttpResponse<String> report = op.get("/api/v1/reports/operations?fromUtc=2026-01-01T00:00:00Z&toUtc=2027-12-31T23:59:59Z");
         assertThat(report.statusCode()).isEqualTo(200);
         JsonNode reportJson = objectMapper.readTree(report.body());
         assertThat(reportJson.path("currency").asText()).isEqualTo("PEN");
+        assertThat(reportJson.path("fromUtc").asText()).isEqualTo("2026-01-01T00:00:00Z");
         assertThat(reportJson.path("validTicketRevenuePen").asDouble()).isGreaterThanOrEqualTo(1560.0);
         assertThat(reportJson.path("parcelRevenuePen").asDouble()).isGreaterThanOrEqualTo(230.0);
         assertThat(reportJson.path("occupancyPct").asDouble()).isGreaterThan(0.0);
+
+        HttpResponse<String> badReportRange = op.get("/api/v1/reports/operations?fromUtc=2027-01-01T00:00:00Z&toUtc=2026-01-01T00:00:00Z");
+        assertThat(badReportRange.statusCode()).isEqualTo(400);
+
+        HttpResponse<String> obs = op.get("/api/v1/reports/observability");
+        assertThat(obs.statusCode()).isEqualTo(200);
+        JsonNode obsJson = objectMapper.readTree(obs.body());
+        assertThat(obsJson.has("providers")).isTrue();
+        assertThat(obsJson.has("copilotSummary")).isTrue();
+        assertThat(obsJson.has("riskSummary")).isTrue();
 
         HttpResponse<String> auditLogs = op.get("/api/v1/reports/audit-logs?limit=10");
         assertThat(auditLogs.statusCode()).isEqualTo(200);
@@ -346,6 +362,29 @@ class OperationalFlowsIntegrationTest {
                 ),
                 null);
         assertThat(blockedConfirm.statusCode()).isEqualTo(409);
+
+        // Bucle de cierre ML: registrar horas reales y exportar dataset (solo ADMIN)
+        String actJson = objectMapper.writeValueAsString(Map.of(
+                "actualDepartureUtc", "2026-11-20T12:45:00Z",
+                "actualArrivalUtc", "2026-11-20T21:20:00Z",
+                "incidentNotes", "Retraso por neblina en Ticlio"
+        ));
+        HttpRequest putActual = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + "/api/v1/trips/" + TRIP_1_ID + "/actual-times"))
+                .header("Content-Type", "application/json")
+                .header("X-XSRF-TOKEN", op.csrfToken)
+                .PUT(HttpRequest.BodyPublishers.ofString(actJson))
+                .build();
+        HttpResponse<String> putActualRes = op.http.send(putActual, HttpResponse.BodyHandlers.ofString());
+        assertThat(putActualRes.statusCode()).isEqualTo(200);
+
+        assertThat(op.get("/api/v1/risk-model/training-dataset").statusCode()).isEqualTo(403);
+        SessionClient admin = login("admin", "Demo2026!");
+        HttpResponse<String> dsRes = admin.get("/api/v1/risk-model/training-dataset");
+        assertThat(dsRes.statusCode()).isEqualTo(200);
+        JsonNode dsJson = objectMapper.readTree(dsRes.body());
+        assertThat(dsJson.path("count").asInt()).isGreaterThanOrEqualTo(1);
+        assertThat(dsJson.path("items").get(0).path("routeCode").asText()).isEqualTo("LIM-HYO-01");
+        assertThat(dsJson.path("items").get(0).has("actualDelayMinutes")).isTrue();
     }
 
     private SessionClient login(String username, String password) throws Exception {

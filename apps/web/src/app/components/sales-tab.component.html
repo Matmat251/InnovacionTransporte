@@ -1,0 +1,132 @@
+<section *ngIf="state.selectedTrip as trip" class="grid grid-cols-1 xl:grid-cols-12 gap-space-lg">
+  <div class="xl:col-span-8 flex flex-col gap-space-lg">
+    <article class="bg-surface-container-lowest rounded-xl p-space-lg border border-outline-variant/40 shadow-sm">
+      <h1 class="text-xl font-semibold text-primary mb-3">Venta de Boletos &amp; Plano de Cabina (Taquilla Interna)</h1>
+      <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
+        <button
+          type="button"
+          *ngFor="let t of state.trips"
+          (click)="state.selectTrip(t)"
+          [class]="trip.id === t.id ? 'p-3.5 rounded-xl border-2 border-primary bg-surface-container-low text-left' : 'p-3.5 rounded-xl border border-outline-variant/50 bg-surface-container-lowest hover:bg-surface-container-low text-left'"
+        >
+          <div class="flex items-center justify-between mb-1">
+            <span class="text-xs font-bold text-primary">{{ t.routeCode }} · Bus {{ t.busPlate }}</span>
+            <span class="text-xs font-mono font-bold text-primary">S/ {{ t.baseFarePen | number:'1.2-2' }}</span>
+          </div>
+          <p class="text-xs text-secondary">{{ t.routeName }}</p>
+          <p class="text-[11px] font-mono text-on-surface mt-1">
+            Sale: {{ state.formatPeruTime(t.scheduledDepartureUtc) }} · {{ t.enabledSeats - t.soldTicketsCount }} libres / {{ t.enabledSeats }} hab.
+          </p>
+        </button>
+      </div>
+    </article>
+
+    <article class="bg-surface-container-lowest rounded-xl p-space-lg border border-outline-variant/40 shadow-sm">
+      <div class="flex flex-wrap items-center justify-between gap-2 mb-4">
+        <div>
+          <h2 class="text-base font-semibold text-primary">Distribución de Cabina — Bus {{ trip.busPlate }}</h2>
+          <p class="text-xs text-secondary">Bloqueo transaccional PostgreSQL (<code class="font-mono">FOR UPDATE</code>) e idempotencia por clave</p>
+        </div>
+        <div class="flex items-center gap-3 text-[11px]">
+          <span class="flex items-center gap-1"><span class="w-3 h-3 rounded bg-surface-container-low border border-outline-variant inline-block"></span> Libre</span>
+          <span class="flex items-center gap-1"><span class="w-3 h-3 rounded bg-primary inline-block"></span> Seleccionado</span>
+          <span class="flex items-center gap-1"><span class="w-3 h-3 rounded bg-surface-variant opacity-60 inline-block"></span> Ocupado</span>
+        </div>
+      </div>
+
+      <div class="max-w-xl mx-auto bg-surface rounded-2xl p-space-md border border-outline-variant/40">
+        <div class="flex items-center justify-between pb-3 mb-3 bg-surface-container-low p-3 rounded-xl">
+          <div class="flex items-center gap-2 text-xs text-secondary font-semibold">
+            <span class="material-symbols-outlined text-primary text-[20px]">airline_seat_recline_extra</span>
+            <span>Cabina del Piloto · {{ trip.originTerminalCode }} &rarr; {{ trip.destinationTerminalCode }}</span>
+          </div>
+          <span class="text-[11px] font-semibold uppercase tracking-wider text-secondary">FRENTE</span>
+        </div>
+
+        <div class="grid grid-cols-4 gap-2.5">
+          <button
+            type="button"
+            *ngFor="let seat of state.seats"
+            (click)="state.selectSeat(seat)"
+            [disabled]="seat.status !== 'DISPONIBLE' && !seat.activeTicketId"
+            [class]="seat.status !== 'DISPONIBLE'
+              ? 'h-12 rounded-lg bg-surface-variant text-secondary hover:bg-surface-container-high cursor-pointer flex flex-col items-center justify-center text-xs font-bold'
+              : (state.saleForm.seatNumber === seat.seatNumber
+                  ? 'h-12 rounded-lg bg-primary text-on-primary ring-2 ring-primary ring-offset-1 flex flex-col items-center justify-center text-xs font-bold shadow'
+                  : 'h-12 rounded-lg bg-surface-container-lowest hover:bg-surface-container border border-outline-variant/50 text-primary flex flex-col items-center justify-center text-xs font-bold')"
+          >
+            <span>#{{ seat.seatNumber }}</span>
+            <span class="text-[9px] font-normal">{{ seat.status === 'DISPONIBLE' ? 'Libre' : (seat.status === 'BLOQUEADO' ? 'Bloqueado' : 'Ver boleto') }}</span>
+          </button>
+        </div>
+      </div>
+    </article>
+  </div>
+
+  <aside class="xl:col-span-4 flex flex-col gap-space-md">
+    <article class="bg-surface-container-lowest rounded-xl p-space-lg border border-outline-variant/40 shadow-sm flex flex-col gap-3">
+      <h2 class="text-base font-semibold text-primary">Emisión de Boleto Interno (PEN)</h2>
+      <form class="flex flex-col gap-3" (ngSubmit)="state.sellTicket()">
+        <div>
+          <label class="block text-xs font-semibold text-secondary mb-1">Asiento seleccionado</label>
+          <input type="number" [(ngModel)]="state.saleForm.seatNumber" name="seatNumber" min="1" required class="w-full h-10 px-3 rounded-lg bg-surface-container-low text-sm font-mono font-bold text-primary" />
+        </div>
+        <div>
+          <label class="block text-xs font-semibold text-secondary mb-1">Pasajero</label>
+          <select [(ngModel)]="state.saleForm.passengerId" name="passengerId" required class="w-full h-10 px-3 rounded-lg bg-surface-container-low text-xs">
+            <option *ngFor="let p of state.passengers" [value]="p.id">{{ p.fullName }} ({{ p.documentType }} {{ p.documentNumber }})</option>
+          </select>
+        </div>
+        <div>
+          <label class="block text-xs font-semibold text-secondary mb-1">Importe (S/ PEN)</label>
+          <input type="number" step="0.01" [(ngModel)]="state.saleForm.amountPen" name="amountPen" required class="w-full h-10 px-3 rounded-lg bg-surface-container-low text-sm font-mono font-bold" />
+        </div>
+        <div>
+          <div class="flex items-center justify-between mb-1">
+            <label class="text-xs font-semibold text-secondary">Idempotency-Key</label>
+            <button type="button" (click)="state.regenerateIdempotencyKey()" class="text-[11px] font-semibold text-primary underline">Nueva clave</button>
+          </div>
+          <input type="text" [(ngModel)]="state.saleForm.idempotencyKey" name="idempotencyKey" required class="w-full h-9 px-3 rounded-lg bg-surface-container-low text-xs font-mono" />
+        </div>
+        <button type="submit" [disabled]="state.busy" class="h-11 rounded-lg bg-primary hover:bg-primary-container text-on-primary text-sm font-semibold flex items-center justify-center gap-2">
+          <span class="material-symbols-outlined text-[18px]">receipt_long</span> Emitir Boleto Interno
+        </button>
+      </form>
+
+      <div *ngIf="state.lastTicket as tkt" class="p-3.5 rounded-xl bg-surface-container-low border border-outline-variant/50 flex flex-col gap-1.5">
+        <div class="flex items-center justify-between">
+          <span class="text-xs font-bold text-primary font-mono">{{ tkt.ticketCode }}</span>
+          <span class="px-2 py-0.5 rounded bg-emerald-100 text-emerald-900 text-[10px] font-bold">[{{ tkt.ticketStatus }}]</span>
+        </div>
+        <p class="text-xs">Asiento #{{ tkt.seatNumber }} · <strong>S/ {{ tkt.amountPen | number:'1.2-2' }}</strong></p>
+        <p class="text-[11px] text-secondary">Reintento idempotente: {{ tkt.idempotentReplay ? 'Sí (misma respuesta)' : 'No (nueva venta)' }}</p>
+        <div class="flex flex-wrap gap-2 mt-1">
+          <button type="button" (click)="state.printVoucher()" class="h-8 px-3 rounded bg-surface-container hover:bg-surface-container-high text-primary text-xs font-semibold">
+            Imprimir comprobante
+          </button>
+          <button *ngIf="tkt.saleStatus === 'VIGENTE'" type="button" (click)="state.cancelSale(tkt.saleId)" [disabled]="state.busy" class="h-8 px-3 rounded bg-error text-on-error text-xs font-semibold">
+            Anular venta y liberar asiento
+          </button>
+        </div>
+      </div>
+    </article>
+
+    <article class="bg-surface-container-lowest rounded-xl p-space-md border border-outline-variant/40 shadow-sm flex flex-col gap-2">
+      <h3 class="text-sm font-semibold text-primary">Registrar Nuevo Pasajero</h3>
+      <form class="flex flex-col gap-2" (ngSubmit)="state.createPassenger()">
+        <div class="grid grid-cols-3 gap-2">
+          <select [(ngModel)]="state.passengerForm.documentType" name="docType" class="h-9 px-2 rounded-lg bg-surface-container-low text-xs">
+            <option value="DNI">DNI</option>
+            <option value="CE">CE</option>
+            <option value="PASAPORTE">PASAPORTE</option>
+          </select>
+          <input type="text" [(ngModel)]="state.passengerForm.documentNumber" name="docNum" placeholder="N° documento" required class="col-span-2 h-9 px-2.5 rounded-lg bg-surface-container-low text-xs font-mono" />
+        </div>
+        <input type="text" [(ngModel)]="state.passengerForm.fullName" name="passFullName" placeholder="Nombre completo (ficticio)" required class="h-9 px-2.5 rounded-lg bg-surface-container-low text-xs" />
+        <button type="submit" [disabled]="state.busy" class="h-9 rounded-lg bg-surface-container hover:bg-surface-container-high text-primary text-xs font-semibold">
+          Guardar pasajero
+        </button>
+      </form>
+    </article>
+  </aside>
+</section>

@@ -5,6 +5,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import org.slf4j.MDC;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.Authentication;
 import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -24,6 +25,7 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -161,6 +163,7 @@ public class RiskAndCopilotController {
             missingFeatures = String.join(",", missingList);
             resp.path("topFactors").forEach(n -> topFactors.add(n.asText()));
         } catch (Exception ex) {
+            telemetry.recordFallback("RISK_FASTAPI");
             status = "INFORMACION_INSUFICIENTE";
             riskLevel = "INFORMACION_INSUFICIENTE";
             missingFeatures = "risk-service-unavailable";
@@ -331,6 +334,9 @@ public class RiskAndCopilotController {
 
         double latencyMs = BigDecimal.valueOf((System.nanoTime() - startedNs) / 1_000_000.0)
                 .setScale(2, RoundingMode.HALF_UP).doubleValue();
+        if (!"CONECTADO".equals(status)) {
+            telemetry.recordFallback("GROQ_CLOUD");
+        }
 
         UUID advisoryId = UUID.randomUUID();
         String actor = auth != null ? auth.getName() : "sistema";
@@ -371,6 +377,82 @@ public class RiskAndCopilotController {
         out.put("latencyMs", latencyMs);
         out.put("generatedAtUtc", generatedAt.toString());
         return out;
+    }
+
+    @GetMapping("/risk-model/training-dataset")
+    @PreAuthorize("hasRole('ADMIN')")
+    public Map<String, Object> exportTrainingDataset() {
+        List<Map<String, Object>> completedTrips = jdbc.queryForList(
+                """
+                SELECT t.id, r.code AS route_code, t.scheduled_departure_utc, t.scheduled_arrival_utc, t.actual_arrival_utc
+                FROM trips t
+                JOIN routes r ON r.id = t.route_id
+                WHERE t.actual_arrival_utc IS NOT NULL
+                ORDER BY t.scheduled_departure_utc ASC
+                """
+        );
+
+        Map<UUID, Map<String, Object>> weatherByTrip = new LinkedHashMap<>();
+        if (!completedTrips.isEmpty()) {
+            List<UUID> tripIds = completedTrips.stream().map(t -> JdbcHelper.uuid(t.get("id"))).toList();
+            String placeholders = String.join(",", Collections.nCopies(tripIds.size(), "?"));
+            jdbc.query(
+                    """
+                    SELECT trip_id,
+                           MAX(precipitation_mm) AS max_precip,
+                           MAX(precipitation_prob_pct) AS max_prob,
+                           MIN(temperature_c) AS min_temp,
+                           MAX(wind_kmh) AS max_wind,
+                           MIN(visibility_m) AS min_vis
+                    FROM weather_observations
+                    WHERE trip_id IN (%s)
+                      AND data_status IN ('VIGENTE', 'DEMO')
+                      AND precipitation_mm IS NOT NULL
+                    GROUP BY trip_id
+                    """.formatted(placeholders),
+                    rs -> {
+                        Map<String, Object> w = new LinkedHashMap<>();
+                        w.put("maxPrecipitationMm", JdbcHelper.decimal(rs.getObject("max_precip")).doubleValue());
+                        w.put("maxPrecipitationProbabilityPct", ((Number) rs.getObject("max_prob")).doubleValue());
+                        w.put("minTemperatureC", JdbcHelper.decimal(rs.getObject("min_temp")).doubleValue());
+                        w.put("maxWindKmh", JdbcHelper.decimal(rs.getObject("max_wind")).doubleValue());
+                        w.put("minVisibilityMeters", ((Number) rs.getObject("min_vis")).doubleValue());
+                        weatherByTrip.put(JdbcHelper.uuid(rs.getString("trip_id")), w);
+                    },
+                    tripIds.toArray()
+            );
+        }
+
+        List<Map<String, Object>> items = new ArrayList<>();
+        for (Map<String, Object> trip : completedTrips) {
+            UUID tripId = JdbcHelper.uuid(trip.get("id"));
+            Map<String, Object> w = weatherByTrip.get(tripId);
+            if (w == null) {
+                continue;
+            }
+            Instant schedDep = JdbcHelper.instant(trip.get("scheduled_departure_utc"));
+            Instant schedArr = JdbcHelper.instant(trip.get("scheduled_arrival_utc"));
+            Instant actArr = JdbcHelper.instant(trip.get("actual_arrival_utc"));
+            long plannedMinutes = Math.max(30L, Duration.between(schedDep, schedArr).toMinutes());
+            long delayMinutes = Duration.between(schedArr, actArr).toMinutes();
+
+            Map<String, Object> row = new LinkedHashMap<>();
+            row.put("tripId", tripId);
+            row.put("routeCode", String.valueOf(trip.get("route_code")));
+            row.put("scheduledDepartureUtc", schedDep.toString());
+            row.put("plannedDurationMinutes", plannedMinutes);
+            row.put("actualDelayMinutes", delayMinutes);
+            row.put("delayed30", delayMinutes >= 30L ? 1 : 0);
+            row.put("delayed60", delayMinutes >= 60L ? 1 : 0);
+            row.putAll(w);
+            items.add(row);
+        }
+
+        return Map.of(
+                "count", items.size(),
+                "minRecommendedRows", 40,
+                "items", items
+        );
     }
 
     private static String readTextOrJoin(JsonNode node, String fallback) {

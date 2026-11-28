@@ -6,6 +6,7 @@ import jakarta.servlet.http.HttpSession;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Pattern;
+import jakarta.validation.constraints.Size;
 import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.access.prepost.PreAuthorize;
@@ -226,10 +227,10 @@ public class AuthAndUsersController {
     }
 
     public record CreateUserRequest(
-            @NotBlank String username,
+            @NotBlank @Size(min = 3, max = 64) String username,
             @NotBlank String fullName,
             @Pattern(regexp = "ADMIN|OPERADOR") String role,
-            @NotBlank String password
+            @NotBlank @Size(min = 8, max = 72) String password
     ) {
     }
 

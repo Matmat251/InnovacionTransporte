@@ -1,5 +1,6 @@
 {
   "mode": "REAL",
+  "datasetSource": "SYNTHETIC_CALIBRATED",
   "modelVersion": "corredor-central-rf-v2.0.0",
   "selectedCandidate": "randomForestCalibrated",
   "decisionThreshold": 0.22,
@@ -249,5 +250,5 @@
       }
     }
   },
-  "trainedAtUtc": "2026-11-28T02:20:35.830647+00:00"
+  "trainedAtUtc": "2026-11-28T03:23:49.280206+00:00"
 }

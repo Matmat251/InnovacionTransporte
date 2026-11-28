@@ -1,0 +1,156 @@
+<section class="flex flex-col gap-space-lg">
+  <article class="bg-surface-container-lowest rounded-xl p-space-lg border border-outline-variant/40 shadow-sm" *ngIf="state.report as rep">
+    <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
+      <h1 class="text-xl font-semibold text-primary">Indicadores Operativos (Moneda PEN)</h1>
+      <div class="flex flex-wrap items-center gap-2">
+        <input type="text" [(ngModel)]="state.reportFromUtc" name="reportFromUtc" placeholder="Desde UTC (ej. 2026-11-01T00:00:00Z)" class="h-8 px-2.5 rounded bg-surface-container-low text-[11px] font-mono" />
+        <input type="text" [(ngModel)]="state.reportToUtc" name="reportToUtc" placeholder="Hasta UTC (ej. 2026-12-31T23:59:59Z)" class="h-8 px-2.5 rounded bg-surface-container-low text-[11px] font-mono" />
+        <button type="button" (click)="state.loadReportsAndCatalogs()" class="px-3 py-1.5 rounded-lg bg-surface-container text-primary text-xs font-semibold">Actualizar indicadores</button>
+      </div>
+    </div>
+    <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-space-md">
+      <div class="p-4 rounded-xl bg-surface-container-low">
+        <span class="text-[11px] uppercase font-semibold text-secondary">Ingresos Pasajes Vigentes</span>
+        <div class="text-2xl font-bold font-mono text-primary mt-1">S/ {{ rep.validTicketRevenuePen | number:'1.2-2' }}</div>
+      </div>
+      <div class="p-4 rounded-xl bg-surface-container-low">
+        <span class="text-[11px] uppercase font-semibold text-secondary">Ingresos Encomiendas</span>
+        <div class="text-2xl font-bold font-mono text-primary mt-1">S/ {{ rep.parcelRevenuePen | number:'1.2-2' }}</div>
+      </div>
+      <div class="p-4 rounded-xl bg-surface-container-low">
+        <span class="text-[11px] uppercase font-semibold text-secondary">Ocupación (Vendidos / Habilitados)</span>
+        <div class="text-2xl font-bold font-mono text-primary mt-1">{{ rep.occupancyPct }}%</div>
+        <span class="text-[11px] text-secondary">{{ rep.validTicketsCount }} / {{ rep.enabledSeatsCount }} asientos</span>
+      </div>
+      <div class="p-4 rounded-xl bg-surface-container-low">
+        <span class="text-[11px] uppercase font-semibold text-secondary">Cobertura Clima / Tiempos Reales</span>
+        <div class="text-2xl font-bold font-mono text-primary mt-1">{{ rep.tripsWithValidWeather }} / {{ rep.tripsWithActualTimes }}</div>
+        <span class="text-[11px] text-secondary">de {{ rep.totalTrips }} viajes</span>
+      </div>
+    </div>
+  </article>
+
+  <article class="bg-surface-container-lowest rounded-xl p-space-lg border border-outline-variant/40 shadow-sm">
+    <div class="flex items-center justify-between gap-2 mb-3">
+      <h2 class="text-base font-semibold text-primary">Gestión de Usuarios Internos</h2>
+      <span class="px-2 py-0.5 rounded bg-indigo-50 text-indigo-800 text-[10px] font-bold">[Solo ADMIN]</span>
+    </div>
+    <div *ngIf="!state.isAdmin" class="text-xs text-secondary">
+      Solo un usuario con rol <strong>ADMIN</strong> puede listar o crear cuentas internas en <code class="font-mono">/api/v1/users</code>.
+    </div>
+    <div *ngIf="state.isAdmin" class="grid grid-cols-1 lg:grid-cols-2 gap-space-lg">
+      <table class="w-full text-xs text-left">
+        <thead class="bg-surface-container-low text-secondary uppercase text-[10px]">
+          <tr><th class="p-2">Usuario</th><th class="p-2">Nombre</th><th class="p-2">Rol</th></tr>
+        </thead>
+        <tbody>
+          <tr *ngFor="let u of state.usersList" class="border-b border-outline-variant/30">
+            <td class="p-2 font-mono font-bold text-primary">{{ u.username }}</td>
+            <td class="p-2">{{ u.fullName }}</td>
+            <td class="p-2"><span class="px-2 py-0.5 rounded bg-surface-container text-[10px] font-bold">{{ u.role }}</span></td>
+          </tr>
+        </tbody>
+      </table>
+      <form class="flex flex-col gap-2" (ngSubmit)="state.createUser()">
+        <input type="text" [(ngModel)]="state.userForm.username" name="newUser" placeholder="Nombre de usuario (min. 3)" required class="h-9 px-3 rounded-lg bg-surface-container-low text-xs font-mono" />
+        <input type="text" [(ngModel)]="state.userForm.fullName" name="newFullName" placeholder="Nombre completo" required class="h-9 px-3 rounded-lg bg-surface-container-low text-xs" />
+        <div class="grid grid-cols-2 gap-2">
+          <select [(ngModel)]="state.userForm.role" name="newRole" class="h-9 px-2.5 rounded-lg bg-surface-container-low text-xs">
+            <option value="OPERADOR">OPERADOR</option>
+            <option value="ADMIN">ADMIN</option>
+          </select>
+          <input type="password" [(ngModel)]="state.userForm.password" name="newPwd" placeholder="Contraseña (mín. 8 car.)" required class="h-9 px-3 rounded-lg bg-surface-container-low text-xs" />
+        </div>
+        <button type="submit" [disabled]="state.busy" class="h-9 rounded-lg bg-primary text-on-primary text-xs font-semibold">Crear Usuario Interno</button>
+      </form>
+    </div>
+  </article>
+
+  <!-- Panel MLOps y Exportación Dataset Real (ADMIN) -->
+  <article class="bg-surface-container-lowest rounded-xl p-space-lg border border-outline-variant/40 shadow-sm" *ngIf="state.modelMetadata as meta">
+    <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
+      <div>
+        <h2 class="text-base font-semibold text-primary">Métricas MLOps y Validación Temporal</h2>
+        <p class="text-xs text-secondary">
+          Modelo activo: <code class="font-mono font-semibold text-primary">{{ meta.selectedCandidate }}</code> ·
+          Versión <code class="font-mono">{{ meta.modelVersion }}</code> ·
+          Origen: <code class="font-mono">{{ meta.datasetSource || 'SYNTHETIC_CALIBRATED' }}</code> ·
+          Umbral operativo: <code class="font-mono">{{ meta.decisionThreshold }}</code> ·
+          Rutas entrenadas: {{ meta.routeScope?.join(', ') }}
+        </p>
+      </div>
+      <div class="flex items-center gap-2">
+        <button *ngIf="state.isAdmin" type="button" (click)="state.exportTrainingDatasetCsv()" [disabled]="state.busy" class="px-3 py-1 rounded bg-surface-container hover:bg-surface-container-high text-primary text-[11px] font-semibold">
+          Exportar Dataset ML (Sin PII)
+        </button>
+        <span class="px-2 py-0.5 rounded bg-emerald-100 text-emerald-900 text-[10px] font-bold">CALIBRADO · ROC/PR</span>
+      </div>
+    </div>
+    <div class="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-2 text-xs" *ngIf="state.selectedModelMetric as m">
+      <div class="p-2.5 rounded-lg bg-surface-container-low"><span class="text-[10px] text-secondary block">Recall (Sensib.)</span><strong class="font-mono text-primary text-sm">{{ (m.recall * 100) | number:'1.1-1' }}%</strong></div>
+      <div class="p-2.5 rounded-lg bg-surface-container-low"><span class="text-[10px] text-secondary block">Precision</span><strong class="font-mono text-primary text-sm">{{ (m.precision * 100) | number:'1.1-1' }}%</strong></div>
+      <div class="p-2.5 rounded-lg bg-surface-container-low"><span class="text-[10px] text-secondary block">F1 Score</span><strong class="font-mono text-primary text-sm">{{ m.f1 }}</strong></div>
+      <div class="p-2.5 rounded-lg bg-surface-container-low"><span class="text-[10px] text-secondary block">ROC AUC</span><strong class="font-mono text-primary text-sm">{{ m.rocAuc }}</strong></div>
+      <div class="p-2.5 rounded-lg bg-surface-container-low"><span class="text-[10px] text-secondary block">PR AUC</span><strong class="font-mono text-primary text-sm">{{ m.prAuc }}</strong></div>
+      <div class="p-2.5 rounded-lg bg-surface-container-low"><span class="text-[10px] text-secondary block">Brier Score</span><strong class="font-mono text-primary text-sm">{{ m.brierScore }}</strong></div>
+      <div class="p-2.5 rounded-lg bg-surface-container-low"><span class="text-[10px] text-secondary block">Matriz [[VN,FP],[FN,VP]]</span><strong class="font-mono text-primary text-xs">{{ m.confusionMatrix | json }}</strong></div>
+    </div>
+  </article>
+
+  <!-- Observabilidad RED de Integraciones y Tasa de Fallback -->
+  <article class="bg-surface-container-lowest rounded-xl p-space-lg border border-outline-variant/40 shadow-sm" *ngIf="state.observability as obs">
+    <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
+      <div>
+        <h2 class="text-base font-semibold text-primary">Observabilidad y Resiliencia de Integraciones (RED)</h2>
+        <p class="text-xs text-secondary">
+          Copiloto IA: {{ obs.copilotSummary.groqConnected }} Groq / {{ obs.copilotSummary.deterministicFallback }} respaldo ·
+          Evaluaciones Riesgo: {{ obs.riskSummary.okCount }} OK / {{ obs.riskSummary.insufficientCount }} degradadas
+        </p>
+      </div>
+      <span class="px-2 py-0.5 rounded bg-surface-container text-primary text-[10px] font-bold">LATENCIA &amp; FALLBACK</span>
+    </div>
+    <div class="overflow-x-auto">
+      <table class="w-full text-xs text-left">
+        <thead class="bg-surface-container-low text-secondary uppercase text-[10px]">
+          <tr><th class="p-2">Proveedor</th><th class="p-2">Llamadas</th><th class="p-2">Errores</th><th class="p-2">Fallbacks</th><th class="p-2">Éxito %</th><th class="p-2">Latencia Prom / Máx</th></tr>
+        </thead>
+        <tbody>
+          <tr *ngFor="let row of state.observabilityEntries" class="border-b border-outline-variant/30">
+            <td class="p-2 font-mono font-bold text-primary">{{ row.provider }}</td>
+            <td class="p-2 font-mono">{{ row.stats.calls }}</td>
+            <td class="p-2 font-mono">{{ row.stats.errors }}</td>
+            <td class="p-2 font-mono">{{ row.stats.fallbacks }}</td>
+            <td class="p-2 font-mono">{{ row.stats.successRatePct }}%</td>
+            <td class="p-2 font-mono">{{ row.stats.avgLatencyMs }} ms / {{ row.stats.maxLatencyMs }} ms</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+  </article>
+
+  <!-- Bitácora de Auditoría -->
+  <article class="bg-surface-container-lowest rounded-xl p-space-lg border border-outline-variant/40 shadow-sm">
+    <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
+      <h2 class="text-base font-semibold text-primary">Bitácora de Auditoría en Tiempo Real (Sin PII)</h2>
+      <button type="button" (click)="state.exportAuditCsv()" class="px-3 py-1.5 rounded-lg bg-primary text-on-primary text-xs font-semibold">
+        Exportar CSV
+      </button>
+    </div>
+    <div class="overflow-x-auto max-h-72 overflow-y-auto">
+      <table class="w-full text-xs text-left">
+        <thead class="bg-surface-container-low text-secondary uppercase text-[10px]">
+          <tr><th class="p-2">Hora (PE)</th><th class="p-2">Actor</th><th class="p-2">Módulo / Acción</th><th class="p-2">Resumen</th><th class="p-2">Correlación</th></tr>
+        </thead>
+        <tbody>
+          <tr *ngFor="let ev of state.auditLogs" class="border-b border-outline-variant/30">
+            <td class="p-2 font-mono">{{ state.formatPeruTime(ev.occurredAtUtc) }}</td>
+            <td class="p-2 font-mono">{{ ev.actorUsername }} ({{ ev.actorRole }})</td>
+            <td class="p-2 font-semibold text-primary">{{ ev.module }} · {{ ev.action }}</td>
+            <td class="p-2">{{ ev.summary }}</td>
+            <td class="p-2 font-mono text-[10px] text-secondary">{{ ev.correlationId }}</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+  </article>
+</section>

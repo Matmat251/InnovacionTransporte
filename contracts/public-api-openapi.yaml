@@ -452,6 +452,16 @@ paths:
         "200":
           description: Metadatos devueltos por el servicio de riesgo (o fallback explícito si no responde)
 
+  /risk-model/training-dataset:
+    get:
+      tags: [Riesgo y Contingencias]
+      summary: Exportar dataset histórico anonimizado de viajes completados (sin PII) para reentrenamiento ML (solo ADMIN)
+      responses:
+        "200":
+          description: Filas listas para alimentar train_demo.py vía RISK_REAL_DATASET_CSV
+        "403":
+          $ref: "#/components/responses/ProblemResponse"
+
   /road-alerts:
     post:
       tags: [Clima y Alertas]
@@ -556,6 +566,14 @@ paths:
       responses:
         "200":
           description: Bitácora reciente de acciones auditadas
+
+  /reports/observability:
+    get:
+      tags: [Reportes]
+      summary: Consultar métricas RED por proveedor externo, tasa de fallback IA y estado de resiliencia
+      responses:
+        "200":
+          description: Indicadores RED (llamadas, errores, fallbacks, éxito %, latencia promedio y máxima)
 
 components:
   securitySchemes:
