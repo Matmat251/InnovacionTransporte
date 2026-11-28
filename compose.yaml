@@ -21,7 +21,7 @@ services:
     build:
       context: ./services/risk
     environment:
-      RISK_MODEL_MODE: ${RISK_MODEL_MODE:-DEMO}
+      RISK_MODEL_MODE: ${RISK_MODEL_MODE:-REAL}
       RISK_RANDOM_SEED: ${RISK_RANDOM_SEED:-42}
       APP_DELAY_THRESHOLD_MINUTES: ${APP_DELAY_THRESHOLD_MINUTES:-30}
     networks:

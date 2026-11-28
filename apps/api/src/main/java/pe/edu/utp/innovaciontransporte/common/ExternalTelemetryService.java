@@ -1,4 +1,4 @@
-package pe.edu.utp.innovaciontransporte.contingencies;
+package pe.edu.utp.innovaciontransporte.common;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -8,7 +8,6 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.http.client.SimpleClientHttpRequestFactory;
 import org.springframework.stereotype.Service;
 import org.springframework.web.client.RestClient;
-import pe.edu.utp.innovaciontransporte.common.CorrelationIdFilter;
 
 import java.math.BigDecimal;
 import java.util.LinkedHashMap;

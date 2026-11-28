@@ -5,14 +5,6 @@ spring:
     url: ${SPRING_DATASOURCE_URL:jdbc:postgresql://localhost:5432/transporte_central}
     username: ${SPRING_DATASOURCE_USERNAME:transporte_app}
     password: ${SPRING_DATASOURCE_PASSWORD:changeme_local_only}
-  jpa:
-    open-in-view: false
-    hibernate:
-      ddl-auto: validate
-    properties:
-      hibernate:
-        jdbc:
-          time_zone: UTC
   flyway:
     enabled: true
     locations: classpath:db/migration

@@ -193,17 +193,21 @@ export class AppComponent implements OnInit {
 
   logout(): void {
     this.http.post('/api/v1/auth/logout', {}).subscribe({
-      next: () => {
-        this.currentUser = null;
-        this.trips = [];
-        this.selectedTrip = null;
-        this.usersList = [];
-        this.lastTicket = null;
-      },
-      error: () => {
-        this.currentUser = null;
-      },
+      next: () => this.clearSession(),
+      error: () => this.clearSession(),
     });
+  }
+
+  private clearSession(): void {
+    this.currentUser = null;
+    this.loginForm = { username: '', password: '' };
+    this.showPassword = false;
+    this.infoMessage = null;
+    this.errorMessage = null;
+    this.trips = [];
+    this.selectedTrip = null;
+    this.usersList = [];
+    this.lastTicket = null;
   }
 
   switchTab(tab: PortalTab): void {
@@ -722,12 +726,10 @@ export class AppComponent implements OnInit {
   }
 
   get chartAreaPath(): string {
+    const line = this.chartLinePath;
+    if (!line) return '';
     const nodes = this.chartNodes;
-    if (nodes.length === 0) return '';
-    const line = nodes.map((n, i) => `${i === 0 ? 'M' : 'L'} ${n.x} ${n.y}`).join(' ');
-    const last = nodes[nodes.length - 1];
-    const first = nodes[0];
-    return `${line} L ${last.x} 200 L ${first.x} 200 Z`;
+    return `${line} L ${nodes[nodes.length - 1].x} 200 L ${nodes[0].x} 200 Z`;
   }
 
   get peakChartNode(): any {

@@ -244,7 +244,9 @@ class OperationalFlowsIntegrationTest {
         // Degradación controlada cuando FastAPI y Open-Meteo están caídos
         HttpResponse<String> riskDown = op.post("/api/v1/trips/" + TRIP_1_ID + "/risk-assessments", Map.of(), null);
         assertThat(riskDown.statusCode()).isEqualTo(200);
-        assertThat(objectMapper.readTree(riskDown.body()).path("status").asText()).isEqualTo("INFORMACION_INSUFICIENTE");
+        JsonNode riskDownJson = objectMapper.readTree(riskDown.body());
+        assertThat(riskDownJson.path("status").asText()).isEqualTo("INFORMACION_INSUFICIENTE");
+        assertThat(riskDownJson.path("evaluatedAtUtc").asText()).isNotBlank();
 
         // Simulación sobre viaje 15:40 -> 16:15 (24 pasajes y 8 encomiendas)
         HttpResponse<String> simRes = op.post("/api/v1/trips/" + TRIP_1_ID + "/contingency-simulations",
@@ -294,6 +296,14 @@ class OperationalFlowsIntegrationTest {
         assertThat(decisionJson.path("assignedBusId").asText()).isEqualTo(BUS_VIABLE_ID);
         assertThat(decisionJson.path("reassignedParcels").asInt()).isEqualTo(8);
         assertThat(decisionJson.path("newTripVersion").asInt()).isEqualTo(tripVersion + 1);
+
+        // El bus C4R-902 tiene 36 asientos habilitados: los asientos > 36 quedan bloqueados
+        HttpResponse<String> seatsAfterReassign = op.get("/api/v1/trips/" + TRIP_2_ID + "/seats");
+        assertThat(seatsAfterReassign.statusCode()).isEqualTo(200);
+        JsonNode seat37 = objectMapper.readTree(seatsAfterReassign.body()).path("seats").get(36);
+        assertThat(seat37.path("seatNumber").asInt()).isEqualTo(37);
+        assertThat(seat37.path("enabled").asBoolean()).isFalse();
+        assertThat(seat37.path("status").asText()).isEqualTo("BLOQUEADO");
 
         // Reintento con versión desactualizada debe devolver 409 Conflict
         HttpResponse<String> stale = op.post("/api/v1/trips/" + TRIP_1_ID + "/contingency-decisions",

@@ -212,15 +212,8 @@ def _train_for_threshold(
     rf_calibrated.fit(X_train, y_train)
     rf_thr = _select_operating_threshold(y_train, rf_calibrated.predict_proba(X_train)[:, 1], min_recall=0.88)
 
-    rf_explainer = RandomForestClassifier(
-        n_estimators=140,
-        max_depth=6,
-        min_samples_leaf=4,
-        class_weight="balanced",
-        random_state=seed,
-    )
-    rf_explainer.fit(X_train, y_train)
-    importances = [round(float(v), 4) for v in rf_explainer.feature_importances_]
+    avg_imp = np.mean([c.estimator.feature_importances_ for c in rf_calibrated.calibrated_classifiers_], axis=0)
+    importances = [round(float(v), 4) for v in avg_imp]
 
     metrics = {
         "dummyBaseline": _evaluate_model(dummy, X_test, y_test, threshold=0.5),

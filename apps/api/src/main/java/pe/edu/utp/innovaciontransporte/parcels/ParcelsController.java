@@ -22,6 +22,9 @@ import pe.edu.utp.innovaciontransporte.common.JdbcHelper;
 
 import java.math.BigDecimal;
 import java.math.RoundingMode;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.NoSuchElementException;
@@ -29,7 +32,7 @@ import java.util.UUID;
 
 @RestController
 @RequestMapping("/api/v1")
-public class ParcelsAndReportsController {
+public class ParcelsController {
 
     private static final Map<String, String> VALID_TRANSITIONS = Map.of(
             "RECIBIDA", "EN_TRANSPORTE",
@@ -39,7 +42,7 @@ public class ParcelsAndReportsController {
     private final JdbcTemplate jdbc;
     private final AuditService audit;
 
-    public ParcelsAndReportsController(JdbcTemplate jdbc, AuditService audit) {
+    public ParcelsController(JdbcTemplate jdbc, AuditService audit) {
         this.jdbc = jdbc;
         this.audit = audit;
     }
@@ -107,7 +110,7 @@ public class ParcelsAndReportsController {
                 codeLike, tripStr, tripStr
         );
 
-        List<Map<String, Object>> items = jdbc.query(
+        List<Map<String, Object>> baseRows = jdbc.queryForList(
                 """
                 SELECT id, tracking_code, route_id, trip_id, sender_name, recipient_name,
                        origin_terminal_code, destination_terminal_code, weight_kg, amount_pen, status, created_at, updated_at
@@ -116,39 +119,48 @@ public class ParcelsAndReportsController {
                 ORDER BY created_at DESC, tracking_code ASC
                 LIMIT ? OFFSET ?
                 """,
-                (rs, i) -> {
-                    UUID parcelId = JdbcHelper.uuid(rs.getString("id"));
-                    List<Map<String, Object>> history = jdbc.query(
-                            """
-                            SELECT from_status, to_status, actor_username, notes, changed_at
-                            FROM parcel_status_history WHERE parcel_id = ? ORDER BY changed_at ASC
-                            """,
-                            (hrs, hi) -> Map.of(
-                                    "fromStatus", hrs.getString("from_status") != null ? hrs.getString("from_status") : "",
-                                    "toStatus", hrs.getString("to_status"),
-                                    "actorUsername", hrs.getString("actor_username"),
-                                    "notes", hrs.getString("notes") != null ? hrs.getString("notes") : "",
-                                    "changedAtUtc", JdbcHelper.instant(hrs, "changed_at").toString()
-                            ),
-                            parcelId
-                    );
-                    return Map.ofEntries(
-                            Map.entry("id", parcelId),
-                            Map.entry("trackingCode", rs.getString("tracking_code")),
-                            Map.entry("tripId", JdbcHelper.uuid(rs.getString("trip_id"))),
-                            Map.entry("senderName", rs.getString("sender_name")),
-                            Map.entry("recipientName", rs.getString("recipient_name")),
-                            Map.entry("originTerminalCode", rs.getString("origin_terminal_code")),
-                            Map.entry("destinationTerminalCode", rs.getString("destination_terminal_code")),
-                            Map.entry("weightKg", rs.getBigDecimal("weight_kg")),
-                            Map.entry("amountPen", rs.getBigDecimal("amount_pen")),
-                            Map.entry("status", rs.getString("status")),
-                            Map.entry("updatedAtUtc", JdbcHelper.instant(rs, "updated_at").toString()),
-                            Map.entry("history", history)
-                    );
-                },
                 codeLike, tripStr, tripStr, safeSize, offset
         );
+
+        Map<UUID, List<Map<String, Object>>> historyByParcel = new LinkedHashMap<>();
+        if (!baseRows.isEmpty()) {
+            List<UUID> parcelIds = baseRows.stream().map(r -> JdbcHelper.uuid(r.get("id"))).toList();
+            String placeholders = String.join(",", Collections.nCopies(parcelIds.size(), "?"));
+            jdbc.query(
+                    "SELECT parcel_id, from_status, to_status, actor_username, notes, changed_at FROM parcel_status_history WHERE parcel_id IN ("
+                            + placeholders + ") ORDER BY changed_at ASC",
+                    rs -> {
+                        UUID pid = JdbcHelper.uuid(rs.getString("parcel_id"));
+                        historyByParcel.computeIfAbsent(pid, k -> new ArrayList<>()).add(Map.of(
+                                "fromStatus", rs.getString("from_status") != null ? rs.getString("from_status") : "",
+                                "toStatus", rs.getString("to_status"),
+                                "actorUsername", rs.getString("actor_username"),
+                                "notes", rs.getString("notes") != null ? rs.getString("notes") : "",
+                                "changedAtUtc", JdbcHelper.instant(rs, "changed_at").toString()
+                        ));
+                    },
+                    parcelIds.toArray()
+            );
+        }
+
+        List<Map<String, Object>> items = baseRows.stream().map(row -> {
+            UUID parcelId = JdbcHelper.uuid(row.get("id"));
+            return Map.<String, Object>ofEntries(
+                    Map.entry("id", parcelId),
+                    Map.entry("trackingCode", String.valueOf(row.get("tracking_code"))),
+                    Map.entry("tripId", JdbcHelper.uuid(row.get("trip_id"))),
+                    Map.entry("senderName", String.valueOf(row.get("sender_name"))),
+                    Map.entry("recipientName", String.valueOf(row.get("recipient_name"))),
+                    Map.entry("originTerminalCode", String.valueOf(row.get("origin_terminal_code"))),
+                    Map.entry("destinationTerminalCode", String.valueOf(row.get("destination_terminal_code"))),
+                    Map.entry("weightKg", JdbcHelper.decimal(row.get("weight_kg"))),
+                    Map.entry("amountPen", JdbcHelper.decimal(row.get("amount_pen"))),
+                    Map.entry("status", String.valueOf(row.get("status"))),
+                    Map.entry("updatedAtUtc", JdbcHelper.instant(row.get("updated_at")).toString()),
+                    Map.entry("history", historyByParcel.getOrDefault(parcelId, List.of()))
+            );
+        }).toList();
+
         return JdbcHelper.pageResponse(items, page, safeSize, total != null ? total : 0L);
     }
 
@@ -197,80 +209,6 @@ public class ParcelsAndReportsController {
                 "previousStatus", currentStatus,
                 "status", body.targetStatus()
         );
-    }
-
-    @GetMapping("/reports/operations")
-    public Map<String, Object> operationsReport() {
-        BigDecimal ticketRevenuePen = JdbcHelper.decimal(
-                jdbc.queryForObject("SELECT COALESCE(SUM(amount_pen), 0) FROM sales WHERE status = 'VIGENTE'", BigDecimal.class)
-        ).setScale(2, RoundingMode.HALF_UP);
-        BigDecimal parcelRevenuePen = JdbcHelper.decimal(
-                jdbc.queryForObject("SELECT COALESCE(SUM(amount_pen), 0) FROM parcels", BigDecimal.class)
-        ).setScale(2, RoundingMode.HALF_UP);
-
-        Integer validTickets = jdbc.queryForObject("SELECT COUNT(*) FROM tickets WHERE status = 'EMITIDO'", Integer.class);
-        Integer enabledSeats = jdbc.queryForObject("SELECT COUNT(*) FROM trip_seats WHERE enabled = TRUE", Integer.class);
-        Integer totalTrips = jdbc.queryForObject("SELECT COUNT(*) FROM trips", Integer.class);
-        Integer tripsWithActualTimes = jdbc.queryForObject(
-                "SELECT COUNT(*) FROM trips WHERE actual_arrival_utc IS NOT NULL", Integer.class);
-        Integer tripsWithValidWeather = jdbc.queryForObject(
-                "SELECT COUNT(DISTINCT trip_id) FROM weather_observations WHERE data_status IN ('VIGENTE', 'DEMO') AND expires_at_utc > CURRENT_TIMESTAMP",
-                Integer.class);
-
-        int sold = validTickets != null ? validTickets : 0;
-        int enabled = enabledSeats != null ? enabledSeats : 0;
-        double occupancyPct = enabled > 0
-                ? BigDecimal.valueOf((sold * 100.0) / enabled).setScale(2, RoundingMode.HALF_UP).doubleValue()
-                : 0.0;
-
-        Integer recibida = jdbc.queryForObject("SELECT COUNT(*) FROM parcels WHERE status = 'RECIBIDA'", Integer.class);
-        Integer enTransporte = jdbc.queryForObject("SELECT COUNT(*) FROM parcels WHERE status = 'EN_TRANSPORTE'", Integer.class);
-        Integer entregada = jdbc.queryForObject("SELECT COUNT(*) FROM parcels WHERE status = 'ENTREGADA'", Integer.class);
-
-        return Map.ofEntries(
-                Map.entry("currency", "PEN"),
-                Map.entry("validTicketRevenuePen", ticketRevenuePen),
-                Map.entry("parcelRevenuePen", parcelRevenuePen),
-                Map.entry("totalRevenuePen", ticketRevenuePen.add(parcelRevenuePen).setScale(2, RoundingMode.HALF_UP)),
-                Map.entry("validTicketsCount", sold),
-                Map.entry("enabledSeatsCount", enabled),
-                Map.entry("occupancyPct", occupancyPct),
-                Map.entry("totalTrips", totalTrips != null ? totalTrips : 0),
-                Map.entry("tripsWithValidWeather", tripsWithValidWeather != null ? tripsWithValidWeather : 0),
-                Map.entry("tripsWithActualTimes", tripsWithActualTimes != null ? tripsWithActualTimes : 0),
-                Map.entry("parcelsByStatus", Map.of(
-                        "RECIBIDA", recibida != null ? recibida : 0,
-                        "EN_TRANSPORTE", enTransporte != null ? enTransporte : 0,
-                        "ENTREGADA", entregada != null ? entregada : 0
-                ))
-        );
-    }
-
-    @GetMapping("/reports/audit-logs")
-    public Map<String, Object> listAuditLogs(@RequestParam(defaultValue = "50") int limit) {
-        int safeLimit = Math.max(1, Math.min(limit, 200));
-        List<Map<String, Object>> items = jdbc.query(
-                """
-                SELECT id, correlation_id, actor_username, actor_role, module, action, resource_type, resource_id, summary, occurred_at
-                FROM audit_events
-                ORDER BY occurred_at DESC
-                LIMIT ?
-                """,
-                (rs, i) -> Map.ofEntries(
-                        Map.entry("id", JdbcHelper.uuid(rs.getString("id"))),
-                        Map.entry("correlationId", rs.getString("correlation_id")),
-                        Map.entry("actorUsername", rs.getString("actor_username")),
-                        Map.entry("actorRole", rs.getString("actor_role")),
-                        Map.entry("module", rs.getString("module")),
-                        Map.entry("action", rs.getString("action")),
-                        Map.entry("resourceType", rs.getString("resource_type")),
-                        Map.entry("resourceId", rs.getString("resource_id")),
-                        Map.entry("summary", rs.getString("summary")),
-                        Map.entry("occurredAtUtc", JdbcHelper.instant(rs, "occurred_at").toString())
-                ),
-                safeLimit
-        );
-        return Map.of("items", items);
     }
 
     public record CreateParcelRequest(

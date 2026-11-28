@@ -27,6 +27,9 @@ import pe.edu.utp.innovaciontransporte.common.JdbcHelper;
 import java.math.BigDecimal;
 import java.sql.Types;
 import java.time.Instant;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.NoSuchElementException;
@@ -175,7 +178,7 @@ public class CatalogAndTripsController {
         int safeSize = Math.max(1, Math.min(size, 100));
         int offset = Math.max(0, page) * safeSize;
         Long total = jdbc.queryForObject("SELECT COUNT(*) FROM routes", Long.class);
-        List<Map<String, Object>> routes = jdbc.query(
+        List<Map<String, Object>> baseRows = jdbc.queryForList(
                 """
                 SELECT r.id, r.code, r.name, r.distance_km, r.standard_duration_minutes, r.active, r.road_status_verified,
                        o.code AS origin_code, d.code AS dest_code
@@ -185,40 +188,50 @@ public class CatalogAndTripsController {
                 ORDER BY r.code
                 LIMIT ? OFFSET ?
                 """,
-                (rs, i) -> {
-                    UUID routeId = JdbcHelper.uuid(rs.getString("id"));
-                    List<Map<String, Object>> segments = jdbc.query(
-                            """
-                            SELECT id, sequence_order, name, checkpoint_name, latitude, longitude, elevation_masl, estimated_offset_minutes
-                            FROM route_segments WHERE route_id = ? ORDER BY sequence_order
-                            """,
-                            (srs, si) -> Map.of(
-                                    "id", JdbcHelper.uuid(srs.getString("id")),
-                                    "sequenceOrder", srs.getInt("sequence_order"),
-                                    "name", srs.getString("name"),
-                                    "checkpointName", srs.getString("checkpoint_name"),
-                                    "latitude", srs.getBigDecimal("latitude"),
-                                    "longitude", srs.getBigDecimal("longitude"),
-                                    "elevationMasl", srs.getInt("elevation_masl"),
-                                    "estimatedOffsetMinutes", srs.getInt("estimated_offset_minutes")
-                            ),
-                            routeId
-                    );
-                    return Map.of(
-                            "id", routeId,
-                            "code", rs.getString("code"),
-                            "name", rs.getString("name"),
-                            "originTerminalCode", rs.getString("origin_code"),
-                            "destinationTerminalCode", rs.getString("dest_code"),
-                            "distanceKm", rs.getInt("distance_km"),
-                            "standardDurationMinutes", rs.getInt("standard_duration_minutes"),
-                            "active", rs.getBoolean("active"),
-                            "roadStatusVerified", rs.getBoolean("road_status_verified"),
-                            "segments", segments
-                    );
-                },
                 safeSize, offset
         );
+
+        Map<UUID, List<Map<String, Object>>> segmentsByRoute = new LinkedHashMap<>();
+        if (!baseRows.isEmpty()) {
+            List<UUID> routeIds = baseRows.stream().map(r -> JdbcHelper.uuid(r.get("id"))).toList();
+            String placeholders = String.join(",", Collections.nCopies(routeIds.size(), "?"));
+            jdbc.query(
+                    """
+                    SELECT route_id, id, sequence_order, name, checkpoint_name, latitude, longitude, elevation_masl, estimated_offset_minutes
+                    FROM route_segments WHERE route_id IN (%s) ORDER BY route_id, sequence_order
+                    """.formatted(placeholders),
+                    srs -> {
+                        UUID rid = JdbcHelper.uuid(srs.getString("route_id"));
+                        segmentsByRoute.computeIfAbsent(rid, k -> new ArrayList<>()).add(Map.of(
+                                "id", JdbcHelper.uuid(srs.getString("id")),
+                                "sequenceOrder", srs.getInt("sequence_order"),
+                                "name", srs.getString("name"),
+                                "checkpointName", srs.getString("checkpoint_name"),
+                                "latitude", srs.getBigDecimal("latitude"),
+                                "longitude", srs.getBigDecimal("longitude"),
+                                "elevationMasl", srs.getInt("elevation_masl"),
+                                "estimatedOffsetMinutes", srs.getInt("estimated_offset_minutes")
+                        ));
+                    },
+                    routeIds.toArray()
+            );
+        }
+
+        List<Map<String, Object>> routes = baseRows.stream().map(row -> {
+            UUID routeId = JdbcHelper.uuid(row.get("id"));
+            return Map.<String, Object>of(
+                    "id", routeId,
+                    "code", String.valueOf(row.get("code")),
+                    "name", String.valueOf(row.get("name")),
+                    "originTerminalCode", String.valueOf(row.get("origin_code")),
+                    "destinationTerminalCode", String.valueOf(row.get("dest_code")),
+                    "distanceKm", ((Number) row.get("distance_km")).intValue(),
+                    "standardDurationMinutes", ((Number) row.get("standard_duration_minutes")).intValue(),
+                    "active", Boolean.TRUE.equals(row.get("active")),
+                    "roadStatusVerified", Boolean.TRUE.equals(row.get("road_status_verified")),
+                    "segments", segmentsByRoute.getOrDefault(routeId, List.of())
+            );
+        }).toList();
         return JdbcHelper.pageResponse(routes, page, safeSize, total != null ? total : 0L);
     }
 
@@ -352,13 +365,15 @@ public class CatalogAndTripsController {
                 new SqlParameterValue(Types.OTHER, body.previousTripId())
         );
 
+        List<Object[]> seatBatch = new ArrayList<>(seatCap);
         for (int seat = 1; seat <= seatCap; seat++) {
             boolean enabled = seat <= enabledSeats;
-            jdbc.update(
-                    "INSERT INTO trip_seats (id, trip_id, seat_number, enabled, status, active_ticket_id) VALUES (?, ?, ?, ?, ?, NULL)",
-                    UUID.randomUUID(), tripId, seat, enabled, enabled ? "DISPONIBLE" : "BLOQUEADO"
-            );
+            seatBatch.add(new Object[]{UUID.randomUUID(), tripId, seat, enabled, enabled ? "DISPONIBLE" : "BLOQUEADO"});
         }
+        jdbc.batchUpdate(
+                "INSERT INTO trip_seats (id, trip_id, seat_number, enabled, status, active_ticket_id) VALUES (?, ?, ?, ?, ?, NULL)",
+                seatBatch
+        );
 
         audit.record(auth, "trips", "CREATE_TRIP", "TRIP", tripId.toString(),
                 "Viaje programado ruta " + body.routeCode() + " con " + enabledSeats + " asientos habilitados");
