@@ -179,6 +179,7 @@ export interface ContingencyOption {
   optionCode: string;
   actionType: string;
   reserveBusId?: string;
+  relocatedTripId?: string;
   busPlate?: string;
   suggestedDepartureUtc?: string;
   label: string;
@@ -186,6 +187,64 @@ export interface ContingencyOption {
   confirmable: boolean;
   statusLabel: string;
   reason: string;
+}
+
+export interface WhatIfScenario {
+  routeCode: string;
+  routeName: string;
+  isAlternativeRoute: boolean;
+  offsetMinutes: number;
+  departureUtc: string;
+  plannedDurationMinutes: number;
+  status: string;
+  riskLevel: string;
+  delayProbability: number | null;
+  hasRoadClosure: boolean;
+  topFactors: string[];
+  recommended: boolean;
+}
+
+export interface WhatIfDispatchResult {
+  tripId: string;
+  baselineRouteCode: string;
+  baselineDepartureUtc: string;
+  baselineProbability: number | null;
+  recommendedScenario: WhatIfScenario | null;
+  riskReductionPct: number;
+  scenarios: WhatIfScenario[];
+}
+
+export interface DescentSegmentStress {
+  fromCheckpoint: string;
+  toCheckpoint: string;
+  distanceKm: number;
+  deltaElevationM: number;
+  gradePct: number;
+  potentialEnergyMj: number;
+  precipitationMm: number;
+  temperatureC: number;
+  stressIndex: number;
+  stressLevel: 'ASCENSO' | 'SEGURO' | 'PRECAUCION' | 'CRITICO';
+  maxRecommendedSpeedKmh: number;
+  retarderLevel: string;
+}
+
+export interface DescentStressResult {
+  tripId: string;
+  routeCode: string;
+  busPlate: string;
+  soldTickets: number;
+  busTareKg: number;
+  passengersMassKg: number;
+  cargoMassKg: number;
+  totalGrossMassKg: number;
+  busCargoCapacityKg: number;
+  remainingSafeCargoKg: number;
+  maxStressIndex: number;
+  overallLevel: 'SEGURO' | 'PRECAUCION' | 'CRITICO';
+  criticalSegmentName: string;
+  driverAdvisory: string;
+  segments: DescentSegmentStress[];
 }
 
 export interface ContingencySimulation {

@@ -188,3 +188,62 @@ def test_train_from_real_csv_dataset(tmp_path) -> None:
     assert meta["datasetSource"] == "REAL_CSV"
     assert meta["sampleCounts"]["total"] == 60
     assert meta["metrics"][meta["selectedCandidate"]]["rocAuc"] >= 0.90
+
+
+def test_batch_prediction_endpoint() -> None:
+    resp = client.post(
+        "/internal/v1/predictions/batch",
+        json={
+            "items": [
+                {
+                    "routeCode": "LIM-HYO-01",
+                    "scheduledDepartureUtc": "2026-12-03T13:00:00Z",
+                    "plannedDurationMinutes": 480,
+                    "delayThresholdMinutes": 30,
+                    "weatherSummary": {
+                        "maxPrecipitationMm": 0.4,
+                        "maxPrecipitationProbabilityPct": 20,
+                        "minTemperatureC": 6.5,
+                        "maxWindKmh": 16.0,
+                        "minVisibilityMeters": 8500,
+                        "worstWeatherCode": 2,
+                        "coverageRatio": 1.0,
+                    },
+                },
+                {
+                    "routeCode": "HYO-LIM-ALT-01",
+                    "scheduledDepartureUtc": "2026-12-03T15:00:00Z",
+                    "plannedDurationMinutes": 570,
+                    "delayThresholdMinutes": 30,
+                    "weatherSummary": {
+                        "maxPrecipitationMm": 7.5,
+                        "maxPrecipitationProbabilityPct": 90,
+                        "minTemperatureC": 0.5,
+                        "maxWindKmh": 34.0,
+                        "minVisibilityMeters": 1800,
+                        "worstWeatherCode": 63,
+                        "coverageRatio": 1.0,
+                    },
+                },
+                {
+                    "routeCode": "CUS-AQP-01",
+                    "scheduledDepartureUtc": "2026-12-03T15:00:00Z",
+                    "plannedDurationMinutes": 480,
+                    "delayThresholdMinutes": 30,
+                    "weatherSummary": None,
+                },
+            ]
+        },
+    )
+    assert resp.status_code == 200
+    body = resp.json()
+    assert len(body["items"]) == 3
+    assert body["items"][0]["status"] == "OK"
+    assert body["items"][1]["status"] == "OK"
+    assert body["items"][2]["status"] == "INFORMACION_INSUFICIENTE"
+
+    bad = client.post(
+        "/internal/v1/predictions/batch",
+        json={"items": [], "extra": 1},
+    )
+    assert bad.status_code == 422

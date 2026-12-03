@@ -147,6 +147,19 @@ public class ExternalTelemetryService {
         });
     }
 
+    public JsonNode postRiskPredictionBatch(List<Map<String, Object>> items, String correlationId) throws Exception {
+        return track("RISK_FASTAPI", () -> {
+            String respStr = riskClient.post()
+                    .uri(riskServiceUrl + "/internal/v1/predictions/batch")
+                    .header(CorrelationIdFilter.CORRELATION_HEADER, correlationId)
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .body(Map.of("items", items))
+                    .retrieve()
+                    .body(String.class);
+            return objectMapper.readTree(respStr);
+        });
+    }
+
     public JsonNode getRiskModelMetadata(String correlationId) throws Exception {
         return track("RISK_FASTAPI", () -> {
             String respStr = riskClient.get()

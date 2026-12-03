@@ -321,11 +321,107 @@
             type="button"
             (click)="state.confirmContingency(opt)"
             [disabled]="state.busy"
-            class="px-3 py-1.5 rounded-lg bg-primary hover:bg-primary-container text-on-primary text-xs font-semibold shrink-0"
+            class="px-3 py-1.5 rounded-lg text-xs font-semibold shrink-0"
+            [ngClass]="opt.actionType === 'CANCELAR_VIAJE' ? 'bg-rose-700 hover:bg-rose-800 text-white' : (opt.actionType === 'CANCELAR_Y_REUBICAR' ? 'bg-amber-600 hover:bg-amber-700 text-white' : 'bg-primary hover:bg-primary-container text-on-primary')"
           >
-            Confirmar cambio
+            {{ opt.actionType === 'CANCELAR_Y_REUBICAR' ? 'Confirmar rescate' : (opt.actionType === 'CANCELAR_VIAJE' ? 'Confirmar cancelación' : 'Confirmar cambio') }}
           </button>
         </div>
+      </div>
+    </article>
+  </div>
+
+  <!-- Bloques Innovadores: Análisis Contrafactual What-If y Física de Descenso Andino -->
+  <div class="grid grid-cols-1 xl:grid-cols-2 gap-space-lg">
+    <article class="bg-surface-container-lowest rounded-xl p-space-lg border border-outline-variant/40 shadow-sm flex flex-col gap-3">
+      <div class="flex flex-wrap items-center justify-between gap-2">
+        <div>
+          <h3 class="text-base font-semibold text-primary">5. Análisis Contrafactual de Despacho</h3>
+          <p class="text-[11px] text-secondary">Evalúa ventanas horarias (-2h a +3h) y rutas alternas abiertas para reducir riesgo calibrado.</p>
+        </div>
+        <button type="button" (click)="state.runWhatIfDispatch()" [disabled]="state.busy" class="h-9 px-3 rounded-lg bg-primary text-on-primary text-xs font-semibold shrink-0">
+          Evaluar ventanas óptimas (-2h a +3h)
+        </button>
+      </div>
+      <div *ngIf="state.whatIfResult as wi" class="flex flex-col gap-2">
+        <div *ngIf="wi.recommendedScenario as rec" class="p-3 rounded-lg bg-emerald-50 border border-emerald-200 text-xs flex flex-col gap-0.5">
+          <div class="flex items-center justify-between gap-2">
+            <strong class="text-emerald-950">Ventana recomendada: {{ rec.routeCode }} ({{ rec.offsetMinutes >= 0 ? '+' : '' }}{{ rec.offsetMinutes }} min)</strong>
+            <span class="font-mono font-bold text-emerald-900">
+              {{ ((rec.delayProbability || 0) * 100) | number:'1.1-1' }}% · Reducción {{ wi.riskReductionPct }} pp
+            </span>
+          </div>
+          <span class="text-[11px] text-emerald-900">Salida sugerida (PE): {{ state.formatPeruTime(rec.departureUtc) }} · Nivel {{ rec.riskLevel }}</span>
+        </div>
+        <div class="overflow-x-auto max-h-56 overflow-y-auto">
+          <table class="w-full text-[11px] text-left">
+            <thead class="bg-surface-container-low text-secondary uppercase text-[10px]">
+              <tr><th class="p-2">Ruta / Ventana</th><th class="p-2">Salida (PE)</th><th class="p-2">Prob.</th><th class="p-2">Nivel / Vía</th></tr>
+            </thead>
+            <tbody>
+              <tr *ngFor="let sc of wi.scenarios" class="border-b border-outline-variant/30" [class.bg-emerald-50]="sc.recommended">
+                <td class="p-2 font-mono font-semibold text-primary">{{ sc.routeCode }} ({{ sc.offsetMinutes >= 0 ? '+' : '' }}{{ sc.offsetMinutes }}m)</td>
+                <td class="p-2 font-mono">{{ state.formatPeruTime(sc.departureUtc) }}</td>
+                <td class="p-2 font-mono font-bold">{{ sc.delayProbability !== null ? (((sc.delayProbability * 100) | number:'1.1-1') + '%') : 'N/D' }}</td>
+                <td class="p-2">
+                  <span class="px-1.5 py-0.5 rounded text-[10px] font-bold" [ngClass]="sc.hasRoadClosure ? 'bg-rose-100 text-rose-900' : state.badgeClass(sc.riskLevel === 'BAJO' ? 'OK' : (sc.riskLevel === 'MEDIO' ? 'POR_VERIFICAR' : 'ALTO'))">
+                    {{ sc.hasRoadClosure ? 'CERRADO' : sc.riskLevel }}
+                  </span>
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+      <p *ngIf="!state.whatIfResult" class="text-xs text-secondary">Pulsa el botón tras actualizar pronóstico para comparar desplazamientos horarios y ruta alterna.</p>
+    </article>
+
+    <article class="bg-surface-container-lowest rounded-xl p-space-lg border border-outline-variant/40 shadow-sm flex flex-col gap-3" *ngIf="state.descentStress as ds">
+      <div class="flex items-center justify-between gap-2">
+        <div>
+          <h3 class="text-base font-semibold text-primary">6. Física de Descenso y Estrés de Frenado Andino</h3>
+          <p class="text-[11px] text-secondary">Masa real en BD (tara + pasajeros + bodega) cruzada con gradiente orográfico y lluvia/helada.</p>
+        </div>
+        <span class="px-2 py-0.5 rounded text-xs font-bold" [ngClass]="state.badgeClass(ds.overallLevel)">
+          [{{ ds.overallLevel }} · {{ ds.maxStressIndex }}/100]
+        </span>
+      </div>
+      <div class="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs">
+        <div class="p-2.5 rounded-lg bg-surface-container-low">
+          <span class="text-[10px] text-secondary uppercase block">Masa bruta real</span>
+          <strong class="font-mono text-primary">{{ ds.totalGrossMassKg | number:'1.0-0' }} kg</strong>
+        </div>
+        <div class="p-2.5 rounded-lg bg-surface-container-low">
+          <span class="text-[10px] text-secondary uppercase block">Carga encomiendas</span>
+          <strong class="font-mono text-primary">{{ ds.cargoMassKg | number:'1.1-1' }} / {{ ds.busCargoCapacityKg }} kg</strong>
+        </div>
+        <div class="p-2.5 rounded-lg bg-surface-container-low">
+          <span class="text-[10px] text-secondary uppercase block">Margen seguro</span>
+          <strong class="font-mono text-primary">{{ ds.remainingSafeCargoKg | number:'1.0-0' }} kg</strong>
+        </div>
+        <div class="p-2.5 rounded-lg bg-surface-container-low">
+          <span class="text-[10px] text-secondary uppercase block">Tramo crítico</span>
+          <strong class="text-primary text-[11px] truncate block">{{ ds.criticalSegmentName }}</strong>
+        </div>
+      </div>
+      <p class="p-2.5 rounded-lg bg-surface-container-low border border-outline-variant/40 text-xs text-primary">
+        <strong>Hoja técnica conductor:</strong> {{ ds.driverAdvisory }}
+      </p>
+      <div class="overflow-x-auto max-h-56 overflow-y-auto">
+        <table class="w-full text-[11px] text-left">
+          <thead class="bg-surface-container-low text-secondary uppercase text-[10px]">
+            <tr><th class="p-2">Tramo</th><th class="p-2">Pendiente</th><th class="p-2">Energía</th><th class="p-2">Estrés</th><th class="p-2">Retardador / Tope</th></tr>
+          </thead>
+          <tbody>
+            <tr *ngFor="let seg of ds.segments" class="border-b border-outline-variant/30">
+              <td class="p-2 font-semibold text-primary">{{ seg.fromCheckpoint }} &rarr; {{ seg.toCheckpoint }}</td>
+              <td class="p-2 font-mono">{{ seg.deltaElevationM }} m ({{ seg.gradePct }}%)</td>
+              <td class="p-2 font-mono">{{ seg.potentialEnergyMj }} MJ</td>
+              <td class="p-2"><span class="px-1.5 py-0.5 rounded text-[10px] font-bold" [ngClass]="state.badgeClass(seg.stressLevel)">{{ seg.stressIndex }} · {{ seg.stressLevel }}</span></td>
+              <td class="p-2 text-[10px]">{{ seg.maxRecommendedSpeedKmh }} km/h · {{ seg.retarderLevel }}</td>
+            </tr>
+          </tbody>
+        </table>
       </div>
     </article>
   </div>

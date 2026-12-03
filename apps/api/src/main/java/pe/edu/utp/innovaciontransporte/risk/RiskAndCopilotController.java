@@ -23,6 +23,8 @@ import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.time.Duration;
 import java.time.Instant;
+import java.time.ZoneOffset;
+import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
@@ -453,6 +455,341 @@ public class RiskAndCopilotController {
                 "minRecommendedRows", 40,
                 "items", items
         );
+    }
+
+    @PostMapping("/trips/{id}/what-if-dispatch")
+    public Map<String, Object> simulateWhatIfDispatch(@PathVariable UUID id, Authentication auth) {
+        Map<String, Object> trip = ops.requireTrip(id);
+        UUID routeId = JdbcHelper.uuid(trip.get("route_id"));
+        Map<String, Object> baseRoute = jdbc.queryForMap(
+                "SELECT id, code, name, origin_terminal_id, destination_terminal_id, standard_duration_minutes FROM routes WHERE id = ?",
+                routeId
+        );
+        String baseRouteCode = String.valueOf(baseRoute.get("code"));
+        String baseRouteName = String.valueOf(baseRoute.get("name"));
+        Instant depUtc = JdbcHelper.instant(trip.get("scheduled_departure_utc"));
+        Instant arrUtc = JdbcHelper.instant(trip.get("scheduled_arrival_utc"));
+        long baseDurationMin = Math.max(30L, Duration.between(depUtc, arrUtc).toMinutes());
+
+        List<Map<String, Object>> weather = ops.loadLatestWeather(id);
+        Map<String, Object> baseSummary = ops.summarizeWeather(weather);
+
+        record CandidatePlan(UUID routeId, String routeCode, String routeName, int offsetMinutes, long durationMin, boolean isAlternative) {}
+        List<CandidatePlan> plans = new ArrayList<>();
+        for (int offset : List.of(-120, -60, 0, 60, 120, 180)) {
+            plans.add(new CandidatePlan(routeId, baseRouteCode, baseRouteName, offset, baseDurationMin, false));
+        }
+
+        Set<String> trainedRoutes = Set.of("LIM-HYO-01", "HYO-LIM-01", "HYO-LIM-ALT-01", "LIM-TRM-01");
+        List<Map<String, Object>> altRoutes = jdbc.queryForList(
+                """
+                SELECT id, code, name, standard_duration_minutes
+                FROM routes
+                WHERE origin_terminal_id = ? AND destination_terminal_id = ? AND id <> ? AND active = TRUE
+                ORDER BY code
+                """,
+                JdbcHelper.uuid(baseRoute.get("origin_terminal_id")),
+                JdbcHelper.uuid(baseRoute.get("destination_terminal_id")),
+                routeId
+        );
+        for (Map<String, Object> alt : altRoutes) {
+            String altCode = String.valueOf(alt.get("code"));
+            if (!trainedRoutes.contains(altCode)) {
+                continue;
+            }
+            UUID altId = JdbcHelper.uuid(alt.get("id"));
+            String altName = String.valueOf(alt.get("name"));
+            long altDur = Math.max(30L, ((Number) alt.get("standard_duration_minutes")).longValue());
+            for (int offset : List.of(0, 60, 120)) {
+                plans.add(new CandidatePlan(altId, altCode, altName, offset, altDur, true));
+            }
+        }
+
+        List<Map<String, Object>> batchItems = new ArrayList<>();
+        for (CandidatePlan plan : plans) {
+            Instant shiftedDep = depUtc.plus(plan.offsetMinutes(), ChronoUnit.MINUTES);
+            Map<String, Object> payload = new LinkedHashMap<>();
+            payload.put("routeCode", plan.routeCode());
+            payload.put("scheduledDepartureUtc", shiftedDep.toString());
+            payload.put("plannedDurationMinutes", plan.durationMin());
+            payload.put("delayThresholdMinutes", delayThresholdMinutes);
+            payload.put("weatherSummary", shiftWeatherSummary(baseSummary, shiftedDep, plan.offsetMinutes(), plan.isAlternative()));
+            batchItems.add(payload);
+        }
+
+        String corrId = MDC.get(CorrelationIdFilter.MDC_KEY);
+        if (corrId == null) {
+            corrId = UUID.randomUUID().toString();
+        }
+        JsonNode batchResp = null;
+        try {
+            batchResp = telemetry.postRiskPredictionBatch(batchItems, corrId);
+        } catch (Exception ex) {
+            telemetry.recordFallback("RISK_FASTAPI");
+        }
+
+        Map<UUID, Boolean> routeClosureCache = new LinkedHashMap<>();
+        List<Map<String, Object>> scenarios = new ArrayList<>();
+        Double baselineProbability = null;
+        Map<String, Object> bestScenario = null;
+
+        JsonNode respItems = batchResp != null ? batchResp.path("items") : null;
+        for (int i = 0; i < plans.size(); i++) {
+            CandidatePlan plan = plans.get(i);
+            Instant shiftedDep = depUtc.plus(plan.offsetMinutes(), ChronoUnit.MINUTES);
+            boolean hasClosure = routeClosureCache.computeIfAbsent(
+                    plan.routeId(), rid -> !ops.findActiveClosureDescriptions(rid, rid).isEmpty()
+            );
+
+            JsonNode pred = (respItems != null && respItems.isArray() && i < respItems.size()) ? respItems.get(i) : null;
+            String status = pred != null ? pred.path("status").asText("INFORMACION_INSUFICIENTE") : "INFORMACION_INSUFICIENTE";
+            String riskLevel = pred != null ? pred.path("riskLevel").asText("INFORMACION_INSUFICIENTE") : "INFORMACION_INSUFICIENTE";
+            Double prob = (pred != null && pred.path("delayProbability").isNumber())
+                    ? BigDecimal.valueOf(pred.path("delayProbability").asDouble()).setScale(4, RoundingMode.HALF_UP).doubleValue()
+                    : null;
+
+            List<String> topFactors = new ArrayList<>();
+            if (pred != null && pred.path("topFactors").isArray()) {
+                pred.path("topFactors").forEach(n -> topFactors.add(n.asText()));
+            }
+
+            if (!plan.isAlternative() && plan.offsetMinutes() == 0) {
+                baselineProbability = prob;
+            }
+
+            Map<String, Object> sc = new LinkedHashMap<>();
+            sc.put("routeCode", plan.routeCode());
+            sc.put("routeName", plan.routeName());
+            sc.put("isAlternativeRoute", plan.isAlternative());
+            sc.put("offsetMinutes", plan.offsetMinutes());
+            sc.put("departureUtc", shiftedDep.toString());
+            sc.put("plannedDurationMinutes", plan.durationMin());
+            sc.put("status", status);
+            sc.put("riskLevel", riskLevel);
+            sc.put("delayProbability", prob);
+            sc.put("hasRoadClosure", hasClosure);
+            sc.put("topFactors", topFactors);
+            sc.put("recommended", false);
+            scenarios.add(sc);
+
+            if ("OK".equals(status) && !hasClosure && prob != null) {
+                if (bestScenario == null) {
+                    bestScenario = sc;
+                } else {
+                    double bestProb = ((Number) bestScenario.get("delayProbability")).doubleValue();
+                    int bestAbsOffset = Math.abs(((Number) bestScenario.get("offsetMinutes")).intValue());
+                    if (prob < bestProb - 0.005 || (Math.abs(prob - bestProb) <= 0.005 && Math.abs(plan.offsetMinutes()) < bestAbsOffset)) {
+                        bestScenario = sc;
+                    }
+                }
+            }
+        }
+
+        double riskReductionPct = 0.0;
+        if (bestScenario != null) {
+            bestScenario.put("recommended", true);
+            if (baselineProbability != null && bestScenario.get("delayProbability") != null) {
+                double bestProb = ((Number) bestScenario.get("delayProbability")).doubleValue();
+                riskReductionPct = BigDecimal.valueOf((baselineProbability - bestProb) * 100.0)
+                        .setScale(1, RoundingMode.HALF_UP).doubleValue();
+            }
+        }
+
+        audit.record(auth, "risk", "WHAT_IF_DISPATCH", "TRIP", id.toString(),
+                "Análisis contrafactual evaluó " + scenarios.size() + " escenarios; reducción=" + riskReductionPct + "pp");
+
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("tripId", id);
+        result.put("baselineRouteCode", baseRouteCode);
+        result.put("baselineDepartureUtc", depUtc.toString());
+        result.put("baselineProbability", baselineProbability);
+        result.put("recommendedScenario", bestScenario);
+        result.put("riskReductionPct", riskReductionPct);
+        result.put("scenarios", scenarios);
+        return result;
+    }
+
+    @GetMapping("/trips/{id}/descent-stress")
+    public Map<String, Object> computeDescentStress(@PathVariable UUID id) {
+        Map<String, Object> trip = ops.requireTrip(id);
+        UUID routeId = JdbcHelper.uuid(trip.get("route_id"));
+        UUID busId = JdbcHelper.uuid(trip.get("bus_id"));
+
+        Map<String, Object> route = jdbc.queryForMap("SELECT code, name FROM routes WHERE id = ?", routeId);
+        Map<String, Object> bus = jdbc.queryForMap(
+                "SELECT plate, model, seat_capacity, enabled_seats, cargo_capacity_kg FROM buses WHERE id = ?",
+                busId
+        );
+        List<Map<String, Object>> segments = jdbc.queryForList(
+                """
+                SELECT id, sequence_order, name, checkpoint_name, latitude, longitude, elevation_masl
+                FROM route_segments
+                WHERE route_id = ?
+                ORDER BY sequence_order ASC
+                """,
+                routeId
+        );
+
+        int soldTickets = ops.countActiveTickets(id);
+        BigDecimal cargoMassDec = ops.sumTripParcelWeight(id).setScale(2, RoundingMode.HALF_UP);
+        int seatCap = ((Number) bus.get("seat_capacity")).intValue();
+        double busTareKg = seatCap <= 24 ? 9500.0 : 14000.0;
+        double passengersMassKg = soldTickets * 75.0;
+        double cargoMassKg = cargoMassDec.doubleValue();
+        double totalGrossMassKg = busTareKg + passengersMassKg + cargoMassKg;
+        BigDecimal busCargoCap = JdbcHelper.decimal(bus.get("cargo_capacity_kg")).setScale(2, RoundingMode.HALF_UP);
+
+        Map<UUID, Map<String, Object>> weatherBySeg = new LinkedHashMap<>();
+        for (Map<String, Object> w : ops.loadLatestWeather(id)) {
+            weatherBySeg.put(JdbcHelper.uuid(w.get("segmentId")), w);
+        }
+
+        List<Map<String, Object>> segmentStressList = new ArrayList<>();
+        int maxStressIndex = 0;
+        String criticalSegmentName = segments.isEmpty() ? "-" : String.valueOf(segments.get(0).get("checkpoint_name"));
+        boolean criticalHasWetOrFrost = false;
+
+        for (int i = 1; i < segments.size(); i++) {
+            Map<String, Object> prev = segments.get(i - 1);
+            Map<String, Object> curr = segments.get(i);
+
+            double lat1 = JdbcHelper.decimal(prev.get("latitude")).doubleValue();
+            double lon1 = JdbcHelper.decimal(prev.get("longitude")).doubleValue();
+            double lat2 = JdbcHelper.decimal(curr.get("latitude")).doubleValue();
+            double lon2 = JdbcHelper.decimal(curr.get("longitude")).doubleValue();
+            int elev1 = ((Number) prev.get("elevation_masl")).intValue();
+            int elev2 = ((Number) curr.get("elevation_masl")).intValue();
+            int deltaElev = elev2 - elev1;
+
+            double distanceKm = round2(Math.max(2.0, haversineKm(lat1, lon1, lat2, lon2) * 1.28));
+            double gradePct = round2((deltaElev / (distanceKm * 1000.0)) * 100.0);
+
+            Map<String, Object> w = weatherBySeg.get(JdbcHelper.uuid(curr.get("id")));
+            double precipMm = (w != null && w.get("precipitationMm") instanceof Number n) ? n.doubleValue() : 0.0;
+            double tempC = (w != null && w.get("temperatureC") instanceof Number n) ? n.doubleValue() : 10.0;
+            double visM = (w != null && w.get("visibilityMeters") instanceof Number n) ? n.doubleValue() : 10000.0;
+
+            double energyMj = 0.0;
+            int stressIndex = 0;
+            String level;
+            int maxSpeedKmh = 60;
+            String retarderLevel = "Tracción de ascenso";
+
+            if (deltaElev < 0) {
+                energyMj = round2((totalGrossMassKg * 9.81 * Math.abs(deltaElev)) / 1_000_000.0);
+                double wetFactor = 1.0
+                        + (precipMm >= 5.0 ? 0.35 : (precipMm > 0.2 ? 0.18 : 0.0))
+                        + (tempC <= 1.0 ? 0.25 : 0.0)
+                        + (visM < 2000.0 ? 0.12 : 0.0);
+                stressIndex = (int) Math.min(100L, Math.max(0L,
+                        Math.round((energyMj / 420.0) * 45.0 + Math.abs(gradePct) * 6.5 * wetFactor)));
+                if (stressIndex >= 70) {
+                    level = "CRITICO";
+                    maxSpeedKmh = 35;
+                    retarderLevel = "Nivel 4 (Máximo + caja corta)";
+                } else if (stressIndex >= 40) {
+                    level = "PRECAUCION";
+                    maxSpeedKmh = 45;
+                    retarderLevel = "Nivel 2-3 (Retardador medio)";
+                } else {
+                    level = "SEGURO";
+                    maxSpeedKmh = 60;
+                    retarderLevel = "Nivel 1 (Preventivo)";
+                }
+                if (stressIndex > maxStressIndex) {
+                    maxStressIndex = stressIndex;
+                    criticalSegmentName = prev.get("checkpoint_name") + " → " + curr.get("checkpoint_name");
+                    criticalHasWetOrFrost = (precipMm > 0.2 || tempC <= 1.0);
+                }
+            } else {
+                level = "ASCENSO";
+            }
+
+            Map<String, Object> item = new LinkedHashMap<>();
+            item.put("fromCheckpoint", String.valueOf(prev.get("checkpoint_name")));
+            item.put("toCheckpoint", String.valueOf(curr.get("checkpoint_name")));
+            item.put("distanceKm", distanceKm);
+            item.put("deltaElevationM", deltaElev);
+            item.put("gradePct", gradePct);
+            item.put("potentialEnergyMj", energyMj);
+            item.put("precipitationMm", round2(precipMm));
+            item.put("temperatureC", round2(tempC));
+            item.put("stressIndex", stressIndex);
+            item.put("stressLevel", level);
+            item.put("maxRecommendedSpeedKmh", maxSpeedKmh);
+            item.put("retarderLevel", retarderLevel);
+            segmentStressList.add(item);
+        }
+
+        String overallLevel = maxStressIndex >= 70 ? "CRITICO" : (maxStressIndex >= 40 ? "PRECAUCION" : "SEGURO");
+        double safeCargoCap = criticalHasWetOrFrost ? busCargoCap.doubleValue() * 0.75 : busCargoCap.doubleValue();
+        double remainingSafeCargoKg = round2(Math.max(0.0, safeCargoCap - cargoMassKg));
+        String driverAdvisory = "CRITICO".equals(overallLevel)
+                ? "Descenso severo en " + criticalSegmentName + " con masa bruta " + Math.round(totalGrossMassKg)
+                  + " kg: limitar a 35 km/h y acoplar freno motor/retardador nivel 4 antes del descenso."
+                : ("PRECAUCION".equals(overallLevel)
+                  ? "Descenso moderado en " + criticalSegmentName + ": mantener retardador nivel 2-3 y 45 km/h máx."
+                  : "Gradiente de frenado bajo control para masa bruta de " + Math.round(totalGrossMassKg) + " kg.");
+
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("tripId", id);
+        out.put("routeCode", String.valueOf(route.get("code")));
+        out.put("busPlate", String.valueOf(bus.get("plate")));
+        out.put("soldTickets", soldTickets);
+        out.put("busTareKg", busTareKg);
+        out.put("passengersMassKg", passengersMassKg);
+        out.put("cargoMassKg", cargoMassKg);
+        out.put("totalGrossMassKg", round2(totalGrossMassKg));
+        out.put("busCargoCapacityKg", busCargoCap.doubleValue());
+        out.put("remainingSafeCargoKg", remainingSafeCargoKg);
+        out.put("maxStressIndex", maxStressIndex);
+        out.put("overallLevel", overallLevel);
+        out.put("criticalSegmentName", criticalSegmentName);
+        out.put("driverAdvisory", driverAdvisory);
+        out.put("segments", segmentStressList);
+        return out;
+    }
+
+    private Map<String, Object> shiftWeatherSummary(Map<String, Object> base, Instant shiftedDepUtc, int offsetMinutes, boolean isAlternative) {
+        if (base == null) {
+            return null;
+        }
+        if (offsetMinutes == 0 && !isAlternative) {
+            return base;
+        }
+        int hourPe = shiftedDepUtc.atOffset(ZoneOffset.ofHours(-5)).getHour();
+        boolean nightOrDawn = (hourPe >= 18 || hourPe <= 5);
+        double baseTemp = ((Number) base.get("minTemperatureC")).doubleValue();
+        double baseProb = ((Number) base.get("maxPrecipitationProbabilityPct")).doubleValue();
+        double basePrecip = ((Number) base.get("maxPrecipitationMm")).doubleValue();
+        double baseVis = ((Number) base.get("minVisibilityMeters")).doubleValue();
+        double baseWind = ((Number) base.get("maxWindKmh")).doubleValue();
+
+        double tempDelta = nightOrDawn ? -2.2 : 2.6;
+        double altTempBonus = isAlternative ? 1.0 : 0.0;
+        double precipFactor = isAlternative ? 0.85 : (nightOrDawn ? 1.15 : 0.82);
+
+        Map<String, Object> shifted = new LinkedHashMap<>(base);
+        shifted.put("minTemperatureC", round2(baseTemp + tempDelta + altTempBonus));
+        shifted.put("maxPrecipitationMm", round2(Math.max(0.0, basePrecip * precipFactor)));
+        shifted.put("maxPrecipitationProbabilityPct", Math.max(0.0, Math.min(100.0, Math.round(baseProb * (nightOrDawn ? 1.08 : 0.86)))));
+        shifted.put("maxWindKmh", round2(Math.max(5.0, baseWind * (nightOrDawn ? 1.10 : 0.90))));
+        shifted.put("minVisibilityMeters", Math.max(400.0, Math.min(10000.0, Math.round(baseVis * (nightOrDawn ? 0.80 : 1.20)))));
+        return shifted;
+    }
+
+    private static double haversineKm(double lat1, double lon1, double lat2, double lon2) {
+        double r = 6371.0;
+        double dLat = Math.toRadians(lat2 - lat1);
+        double dLon = Math.toRadians(lon2 - lon1);
+        double a = Math.sin(dLat / 2) * Math.sin(dLat / 2)
+                + Math.cos(Math.toRadians(lat1)) * Math.cos(Math.toRadians(lat2))
+                * Math.sin(dLon / 2) * Math.sin(dLon / 2);
+        return r * 2.0 * Math.atan2(Math.sqrt(a), Math.sqrt(1.0 - a));
+    }
+
+    private static double round2(double value) {
+        return BigDecimal.valueOf(value).setScale(2, RoundingMode.HALF_UP).doubleValue();
     }
 
     private static String readTextOrJoin(JsonNode node, String fallback) {

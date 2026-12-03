@@ -387,6 +387,172 @@ class OperationalFlowsIntegrationTest {
         assertThat(dsJson.path("items").get(0).has("actualDelayMinutes")).isTrue();
     }
 
+    @Test
+    void cancellationsRelocationWhatIfAndDescentStressWorkEndToEnd() throws Exception {
+        SessionClient admin = login("admin", "Demo2026!");
+
+        // 1. Cancelación de encomienda RECIBIDA -> CANCELADA y rechazo posterior 409
+        HttpResponse<String> parcelRes = admin.post("/api/v1/parcels",
+                Map.of("tripId", TRIP_2_ID, "senderName", "Remitente Cancel", "recipientName", "Dest Cancel",
+                        "weightKg", 6.0, "amountPen", "22.00"),
+                null);
+        assertThat(parcelRes.statusCode()).isEqualTo(201);
+        String parcelId = objectMapper.readTree(parcelRes.body()).path("id").asText();
+
+        HttpResponse<String> cancelParcelRes = admin.post("/api/v1/parcels/" + parcelId + "/status-transitions",
+                Map.of("targetStatus", "CANCELADA", "notes", "Anulación antes de despacho"), null);
+        assertThat(cancelParcelRes.statusCode()).isEqualTo(200);
+        assertThat(objectMapper.readTree(cancelParcelRes.body()).path("status").asText()).isEqualTo("CANCELADA");
+
+        HttpResponse<String> blockedAfterCancel = admin.post("/api/v1/parcels/" + parcelId + "/status-transitions",
+                Map.of("targetStatus", "EN_TRANSPORTE", "notes", "No debe avanzar"), null);
+        assertThat(blockedAfterCancel.statusCode()).isEqualTo(409);
+
+        // 2. Física de descenso andino (masa real + energía potencial + pendiente)
+        HttpResponse<String> descentRes = admin.get("/api/v1/trips/" + TRIP_1_ID + "/descent-stress");
+        assertThat(descentRes.statusCode()).isEqualTo(200);
+        JsonNode descent = objectMapper.readTree(descentRes.body());
+        assertThat(descent.path("totalGrossMassKg").asDouble()).isGreaterThanOrEqualTo(14000.0);
+        assertThat(descent.path("segments").size()).isEqualTo(5);
+        boolean hasNegativeGradeWithEnergy = false;
+        for (JsonNode seg : descent.path("segments")) {
+            if (seg.path("gradePct").asDouble() < 0 && seg.path("potentialEnergyMj").asDouble() > 0) {
+                hasNegativeGradeWithEnergy = true;
+            }
+        }
+        assertThat(hasNegativeGradeWithEnergy).isTrue();
+
+        // 3. Análisis contrafactual What-If (-2h a +3h)
+        HttpResponse<String> whatIfRes = admin.post("/api/v1/trips/" + TRIP_2_ID + "/what-if-dispatch", Map.of(), null);
+        assertThat(whatIfRes.statusCode()).isEqualTo(200);
+        JsonNode whatIf = objectMapper.readTree(whatIfRes.body());
+        assertThat(whatIf.path("scenarios").size()).isGreaterThanOrEqualTo(6);
+
+        // 4. Cancelación formal de viaje bloqueado por cierre vial (LIM-TRM-01 no afecta TRIP_1/TRIP_2)
+        HttpResponse<String> busTrmRes = admin.post("/api/v1/buses",
+                Map.of("plate", "TRM-910", "model", "Volvo 9800", "seatCapacity", 36, "cargoCapacityKg", 1100,
+                        "homeTerminalCode", "LIM-YERB", "turnaroundMinutes", 20), null);
+        assertThat(busTrmRes.statusCode()).isEqualTo(201);
+        String busTrmId = objectMapper.readTree(busTrmRes.body()).path("id").asText();
+
+        HttpResponse<String> tripTrmRes = admin.post("/api/v1/trips",
+                Map.of("routeCode", "LIM-TRM-01", "busId", busTrmId,
+                        "scheduledDepartureUtc", "2026-12-21T13:00:00Z", "scheduledArrivalUtc", "2026-12-21T20:30:00Z",
+                        "turnaroundMinutes", 20, "baseFarePen", "55.00"), null);
+        assertThat(tripTrmRes.statusCode()).isEqualTo(201);
+        String tripTrmId = objectMapper.readTree(tripTrmRes.body()).path("id").asText();
+
+        HttpResponse<String> trmSale = admin.post("/api/v1/sales",
+                Map.of("tripId", tripTrmId, "seatNumber", 3, "passengerId", PASSENGER_1_ID, "amountPen", "55.00"),
+                "idem-cancel-trip-" + UUID.randomUUID());
+        assertThat(trmSale.statusCode()).isEqualTo(201);
+        String trmTicketId = objectMapper.readTree(trmSale.body()).path("ticketId").asText();
+
+        HttpResponse<String> trmParcel = admin.post("/api/v1/parcels",
+                Map.of("tripId", tripTrmId, "senderName", "Rem Trm", "recipientName", "Dest Trm",
+                        "weightKg", 5.0, "amountPen", "19.00"), null);
+        assertThat(trmParcel.statusCode()).isEqualTo(201);
+
+        JsonNode routes = objectMapper.readTree(admin.get("/api/v1/routes").body()).path("items");
+        String trmSegmentId = null;
+        for (JsonNode r : routes) {
+            if ("LIM-TRM-01".equals(r.path("code").asText())) {
+                trmSegmentId = r.path("segments").get(1).path("id").asText();
+            }
+        }
+        assertThat(trmSegmentId).isNotNull();
+
+        HttpResponse<String> trmAlert = admin.post("/api/v1/road-alerts",
+                Map.of("segmentId", trmSegmentId, "sourceName", "SUTRAN", "status", "CERRADO",
+                        "originType", "OFICIAL_MANUAL", "description", "Cierre prueba LIM-TRM-01",
+                        "validUntilUtc", Instant.now().plus(6, ChronoUnit.HOURS).toString()), null);
+        assertThat(trmAlert.statusCode()).isEqualTo(201);
+
+        HttpResponse<String> simTrmRes = admin.post("/api/v1/trips/" + tripTrmId + "/contingency-simulations", Map.of(), null);
+        assertThat(simTrmRes.statusCode()).isEqualTo(200);
+        JsonNode simTrm = objectMapper.readTree(simTrmRes.body());
+        assertThat(simTrm.path("hasActiveRoadClosure").asBoolean()).isTrue();
+        boolean hasCancelOpt = false;
+        for (JsonNode opt : simTrm.path("options")) {
+            if ("CANCELAR_VIAJE".equals(opt.path("actionType").asText()) && opt.path("confirmable").asBoolean()) {
+                hasCancelOpt = true;
+            }
+        }
+        assertThat(hasCancelOpt).isTrue();
+
+        HttpResponse<String> cancelTripRes = admin.post("/api/v1/trips/" + tripTrmId + "/contingency-decisions",
+                Map.of("simulationId", simTrm.path("simulationId").asText(),
+                        "expectedTripVersion", simTrm.path("affectedTripVersion").asInt(),
+                        "actionType", "CANCELAR_VIAJE",
+                        "rationale", "Cierre vial activo en ruta LIM-TRM-01"), null);
+        assertThat(cancelTripRes.statusCode()).isEqualTo(200);
+        assertThat(objectMapper.readTree(cancelTripRes.body()).path("tripStatus").asText()).isEqualTo("CANCELADO");
+        assertThat(objectMapper.readTree(admin.get("/api/v1/tickets/" + trmTicketId).body()).path("status").asText()).isEqualTo("ANULADO");
+
+        // 5. Rescate transaccional multi-viaje (CANCELAR_Y_REUBICAR) de HYO-LIM-01 hacia HYO-LIM-ALT-01
+        HttpResponse<String> busSrcRes = admin.post("/api/v1/buses",
+                Map.of("plate", "RES-911", "model", "Scania K400", "seatCapacity", 36, "cargoCapacityKg", 1100,
+                        "homeTerminalCode", "HYO-TERM", "turnaroundMinutes", 20), null);
+        HttpResponse<String> busDstRes = admin.post("/api/v1/buses",
+                Map.of("plate", "RES-912", "model", "Volvo B430", "seatCapacity", 40, "cargoCapacityKg", 1400,
+                        "homeTerminalCode", "HYO-TERM", "turnaroundMinutes", 20), null);
+        assertThat(busSrcRes.statusCode()).isEqualTo(201);
+        assertThat(busDstRes.statusCode()).isEqualTo(201);
+        String busSrcId = objectMapper.readTree(busSrcRes.body()).path("id").asText();
+        String busDstId = objectMapper.readTree(busDstRes.body()).path("id").asText();
+
+        HttpResponse<String> tripSrcRes = admin.post("/api/v1/trips",
+                Map.of("routeCode", "HYO-LIM-01", "busId", busSrcId,
+                        "scheduledDepartureUtc", "2026-12-22T12:00:00Z", "scheduledArrivalUtc", "2026-12-22T20:00:00Z",
+                        "turnaroundMinutes", 20, "baseFarePen", "65.00"), null);
+        HttpResponse<String> tripDstRes = admin.post("/api/v1/trips",
+                Map.of("routeCode", "HYO-LIM-ALT-01", "busId", busDstId,
+                        "scheduledDepartureUtc", "2026-12-22T13:00:00Z", "scheduledArrivalUtc", "2026-12-22T22:30:00Z",
+                        "turnaroundMinutes", 20, "baseFarePen", "75.00"), null);
+        assertThat(tripSrcRes.statusCode()).isEqualTo(201);
+        assertThat(tripDstRes.statusCode()).isEqualTo(201);
+        String tripSrcId = objectMapper.readTree(tripSrcRes.body()).path("id").asText();
+        String tripDstId = objectMapper.readTree(tripDstRes.body()).path("id").asText();
+
+        HttpResponse<String> srcSale = admin.post("/api/v1/sales",
+                Map.of("tripId", tripSrcId, "seatNumber", 7, "passengerId", PASSENGER_1_ID, "amountPen", "65.00"),
+                "idem-rescue-" + UUID.randomUUID());
+        assertThat(srcSale.statusCode()).isEqualTo(201);
+        String srcTicketId = objectMapper.readTree(srcSale.body()).path("ticketId").asText();
+
+        HttpResponse<String> srcParcel = admin.post("/api/v1/parcels",
+                Map.of("tripId", tripSrcId, "senderName", "Rem Rescate", "recipientName", "Dest Rescate",
+                        "weightKg", 9.5, "amountPen", "30.00"), null);
+        assertThat(srcParcel.statusCode()).isEqualTo(201);
+
+        HttpResponse<String> simRescueRes = admin.post("/api/v1/trips/" + tripSrcId + "/contingency-simulations", Map.of(), null);
+        assertThat(simRescueRes.statusCode()).isEqualTo(200);
+        JsonNode simRescue = objectMapper.readTree(simRescueRes.body());
+        String relocateOptTripId = null;
+        for (JsonNode opt : simRescue.path("options")) {
+            if ("CANCELAR_Y_REUBICAR".equals(opt.path("actionType").asText())
+                    && tripDstId.equals(opt.path("relocatedTripId").asText())
+                    && opt.path("confirmable").asBoolean()) {
+                relocateOptTripId = opt.path("relocatedTripId").asText();
+            }
+        }
+        assertThat(relocateOptTripId).isEqualTo(tripDstId);
+
+        HttpResponse<String> rescueConfirm = admin.post("/api/v1/trips/" + tripSrcId + "/contingency-decisions",
+                Map.of("simulationId", simRescue.path("simulationId").asText(),
+                        "expectedTripVersion", simRescue.path("affectedTripVersion").asInt(),
+                        "actionType", "CANCELAR_Y_REUBICAR",
+                        "relocatedTripId", tripDstId,
+                        "rationale", "Rescate transaccional hacia ruta alterna HYO-LIM-ALT-01"), null);
+        assertThat(rescueConfirm.statusCode()).isEqualTo(200);
+        JsonNode rescueJson = objectMapper.readTree(rescueConfirm.body());
+        assertThat(rescueJson.path("tripStatus").asText()).isEqualTo("CANCELADO");
+        assertThat(rescueJson.path("relocatedTripId").asText()).isEqualTo(tripDstId);
+        assertThat(rescueJson.path("reassignedTickets").asInt()).isEqualTo(1);
+        assertThat(rescueJson.path("reassignedParcels").asInt()).isEqualTo(1);
+        assertThat(objectMapper.readTree(admin.get("/api/v1/tickets/" + srcTicketId).body()).path("tripId").asText()).isEqualTo(tripDstId);
+    }
+
     private SessionClient login(String username, String password) throws Exception {
         CookieManager cm = new CookieManager(null, CookiePolicy.ACCEPT_ALL);
         HttpClient http = HttpClient.newBuilder().cookieHandler(cm).build();

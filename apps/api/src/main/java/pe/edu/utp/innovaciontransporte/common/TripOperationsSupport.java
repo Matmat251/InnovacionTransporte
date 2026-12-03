@@ -144,12 +144,12 @@ public class TripOperationsSupport {
     }
 
     public int countTripParcels(UUID tripId) {
-        Integer n = jdbc.queryForObject("SELECT COUNT(*) FROM parcels WHERE trip_id = ?", Integer.class, tripId);
+        Integer n = jdbc.queryForObject("SELECT COUNT(*) FROM parcels WHERE trip_id = ? AND status <> 'CANCELADA'", Integer.class, tripId);
         return n != null ? n : 0;
     }
 
     public BigDecimal sumTripParcelWeight(UUID tripId) {
-        return JdbcHelper.decimal(jdbc.queryForObject("SELECT COALESCE(SUM(weight_kg), 0) FROM parcels WHERE trip_id = ?", BigDecimal.class, tripId));
+        return JdbcHelper.decimal(jdbc.queryForObject("SELECT COALESCE(SUM(weight_kg), 0) FROM parcels WHERE trip_id = ? AND status <> 'CANCELADA'", BigDecimal.class, tripId));
     }
 
     public List<String> findActiveClosureDescriptions(UUID routeA, UUID routeB) {

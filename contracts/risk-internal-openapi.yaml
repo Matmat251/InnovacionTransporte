@@ -113,6 +113,38 @@ paths:
                     latencyMs: 0.8
                     evaluatedAtUtc: "2026-11-20T11:00:00Z"
 
+  /internal/v1/predictions/batch:
+    post:
+      summary: Evaluar en lote hasta 24 escenarios contrafactuales (ventanas horarias y rutas alternas)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [items]
+              properties:
+                items:
+                  type: array
+                  minItems: 1
+                  maxItems: 24
+                  items:
+                    $ref: "#/components/schemas/PredictionRequest"
+      responses:
+        "200":
+          description: Lista ordenada de predicciones calibradas
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items, latencyMs]
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/PredictionResponse"
+                  latencyMs: { type: number }
+
 components:
   schemas:
     HealthResponse:

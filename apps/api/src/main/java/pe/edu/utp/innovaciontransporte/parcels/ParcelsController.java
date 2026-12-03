@@ -28,15 +28,16 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.NoSuchElementException;
+import java.util.Set;
 import java.util.UUID;
 
 @RestController
 @RequestMapping("/api/v1")
 public class ParcelsController {
 
-    private static final Map<String, String> VALID_TRANSITIONS = Map.of(
-            "RECIBIDA", "EN_TRANSPORTE",
-            "EN_TRANSPORTE", "ENTREGADA"
+    private static final Map<String, Set<String>> VALID_TRANSITIONS = Map.of(
+            "RECIBIDA", Set.of("EN_TRANSPORTE", "CANCELADA"),
+            "EN_TRANSPORTE", Set.of("ENTREGADA")
     );
 
     private final JdbcTemplate jdbc;
@@ -180,12 +181,12 @@ public class ParcelsController {
         }
         Map<String, Object> parcel = rows.get(0);
         String currentStatus = String.valueOf(parcel.get("status"));
-        String expectedNext = VALID_TRANSITIONS.get(currentStatus);
+        Set<String> allowed = VALID_TRANSITIONS.get(currentStatus);
 
-        if (expectedNext == null || !expectedNext.equals(body.targetStatus())) {
+        if (allowed == null || !allowed.contains(body.targetStatus())) {
             throw new IllegalStateException(
                     "Transición inválida de encomienda: " + currentStatus + " -> " + body.targetStatus()
-                            + ". Solo se permite RECIBIDA -> EN_TRANSPORTE -> ENTREGADA."
+                            + ". Solo se permite RECIBIDA -> EN_TRANSPORTE | CANCELADA y EN_TRANSPORTE -> ENTREGADA."
             );
         }
 
@@ -221,7 +222,7 @@ public class ParcelsController {
     }
 
     public record TransitionParcelRequest(
-            @Pattern(regexp = "RECIBIDA|EN_TRANSPORTE|ENTREGADA") String targetStatus,
+            @Pattern(regexp = "RECIBIDA|EN_TRANSPORTE|ENTREGADA|CANCELADA") String targetStatus,
             String notes
     ) {
     }

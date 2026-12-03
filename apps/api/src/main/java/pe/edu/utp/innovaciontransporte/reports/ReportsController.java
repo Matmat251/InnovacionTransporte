@@ -46,7 +46,7 @@ public class ReportsController {
                 """
                 SELECT
                     (SELECT COALESCE(SUM(amount_pen), 0) FROM sales WHERE status = 'VIGENTE' AND created_at >= ? AND created_at <= ?) AS ticket_rev,
-                    (SELECT COALESCE(SUM(amount_pen), 0) FROM parcels WHERE created_at >= ? AND created_at <= ?) AS parcel_rev,
+                    (SELECT COALESCE(SUM(amount_pen), 0) FROM parcels WHERE status <> 'CANCELADA' AND created_at >= ? AND created_at <= ?) AS parcel_rev,
                     (SELECT COUNT(*) FROM tickets WHERE status = 'EMITIDO' AND issued_at >= ? AND issued_at <= ?) AS valid_tickets,
                     (SELECT COUNT(*) FROM trip_seats ts JOIN trips t ON t.id = ts.trip_id WHERE ts.enabled = TRUE AND t.scheduled_departure_utc >= ? AND t.scheduled_departure_utc <= ?) AS enabled_seats,
                     (SELECT COUNT(*) FROM trips WHERE scheduled_departure_utc >= ? AND scheduled_departure_utc <= ?) AS total_trips,
@@ -54,8 +54,10 @@ public class ReportsController {
                     (SELECT COUNT(DISTINCT trip_id) FROM weather_observations WHERE data_status IN ('VIGENTE', 'DEMO') AND expires_at_utc > CURRENT_TIMESTAMP AND fetched_at_utc >= ? AND fetched_at_utc <= ?) AS weather_trips,
                     (SELECT COUNT(*) FROM parcels WHERE status = 'RECIBIDA' AND created_at >= ? AND created_at <= ?) AS p_recibida,
                     (SELECT COUNT(*) FROM parcels WHERE status = 'EN_TRANSPORTE' AND created_at >= ? AND created_at <= ?) AS p_transporte,
-                    (SELECT COUNT(*) FROM parcels WHERE status = 'ENTREGADA' AND created_at >= ? AND created_at <= ?) AS p_entregada
+                    (SELECT COUNT(*) FROM parcels WHERE status = 'ENTREGADA' AND created_at >= ? AND created_at <= ?) AS p_entregada,
+                    (SELECT COUNT(*) FROM parcels WHERE status = 'CANCELADA' AND created_at >= ? AND created_at <= ?) AS p_cancelada
                 """,
+                fromTs, toTs,
                 fromTs, toTs,
                 fromTs, toTs,
                 fromTs, toTs,
@@ -92,7 +94,8 @@ public class ReportsController {
                 Map.entry("parcelsByStatus", Map.of(
                         "RECIBIDA", ((Number) metrics.get("p_recibida")).intValue(),
                         "EN_TRANSPORTE", ((Number) metrics.get("p_transporte")).intValue(),
-                        "ENTREGADA", ((Number) metrics.get("p_entregada")).intValue()
+                        "ENTREGADA", ((Number) metrics.get("p_entregada")).intValue(),
+                        "CANCELADA", ((Number) metrics.get("p_cancelada")).intValue()
                 ))
         );
     }
