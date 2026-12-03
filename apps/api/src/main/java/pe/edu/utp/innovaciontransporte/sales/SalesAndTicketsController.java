@@ -19,6 +19,7 @@ import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 import pe.edu.utp.innovaciontransporte.common.AuditService;
 import pe.edu.utp.innovaciontransporte.common.JdbcHelper;
+import pe.edu.utp.innovaciontransporte.common.TripOperationsSupport;
 
 import java.math.BigDecimal;
 import java.math.RoundingMode;
@@ -36,10 +37,12 @@ public class SalesAndTicketsController {
 
     private final JdbcTemplate jdbc;
     private final AuditService audit;
+    private final TripOperationsSupport ops;
 
-    public SalesAndTicketsController(JdbcTemplate jdbc, AuditService audit) {
+    public SalesAndTicketsController(JdbcTemplate jdbc, AuditService audit, TripOperationsSupport ops) {
         this.jdbc = jdbc;
         this.audit = audit;
+        this.ops = ops;
     }
 
     @PostMapping("/sales")
@@ -69,6 +72,8 @@ public class SalesAndTicketsController {
             UUID existingSaleId = JdbcHelper.uuid(existing.get(0).get("id"));
             return loadSaleResponse(existingSaleId, true);
         }
+
+        ops.requireTripMutable(body.tripId());
 
         List<Map<String, Object>> seatRows = jdbc.queryForList(
                 "SELECT id, enabled, status FROM trip_seats WHERE trip_id = ? AND seat_number = ? FOR UPDATE",
@@ -136,6 +141,7 @@ public class SalesAndTicketsController {
         }
 
         UUID tripId = JdbcHelper.uuid(sale.get("trip_id"));
+        ops.requireTripMutable(tripId);
         int seatNumber = ((Number) sale.get("seat_number")).intValue();
         String actor = auth != null ? auth.getName() : "sistema";
 

@@ -91,7 +91,14 @@ public class WeatherAndAlertsController {
             @RequestParam(defaultValue = "false") boolean force,
             Authentication auth
     ) {
-        Map<String, Object> trip = ops.requireTrip(id);
+        Map<String, Object> trip = ops.requireTripMutable(id);
+        Instant depUtc = JdbcHelper.instant(trip.get("scheduled_departure_utc"));
+        Instant now = Instant.now();
+        if (depUtc.isBefore(now.minus(6, ChronoUnit.HOURS)) || depUtc.isAfter(now.plus(72, ChronoUnit.HOURS))) {
+            throw new IllegalStateException(
+                    "El pronóstico Open-Meteo solo aplica para salidas dentro de [-6h, +72h] respecto a la hora actual."
+            );
+        }
         if (!force) {
             List<Map<String, Object>> cached = ops.loadFreshWeather(id);
             if (!cached.isEmpty()) {
@@ -106,13 +113,11 @@ public class WeatherAndAlertsController {
         }
 
         UUID routeId = JdbcHelper.uuid(trip.get("route_id"));
-        Instant depUtc = JdbcHelper.instant(trip.get("scheduled_departure_utc"));
         List<Map<String, Object>> segments = jdbc.queryForList(
                 "SELECT id, sequence_order, name, checkpoint_name, latitude, longitude, estimated_offset_minutes FROM route_segments WHERE route_id = ? ORDER BY sequence_order",
                 routeId
         );
 
-        Instant now = Instant.now();
         Instant expires = now.plus(cacheTtlMinutes, ChronoUnit.MINUTES);
         boolean anyMissing = false;
         List<PendingWeatherWrite> writes = new ArrayList<>();
@@ -182,38 +187,64 @@ public class WeatherAndAlertsController {
     }
 
     @GetMapping("/road-alerts")
-    public Map<String, Object> listRoadAlerts(@RequestParam(required = false) UUID routeId) {
+    public Map<String, Object> listRoadAlerts(
+            @RequestParam(required = false) UUID routeId,
+            @RequestParam(required = false) String asOfUtc
+    ) {
         String routeFilter = routeId != null ? routeId.toString() : "";
-        List<Map<String, Object>> items = jdbc.query(
-                """
-                SELECT ra.id, ra.segment_id, rs.route_id, r.code AS route_code, rs.name AS segment_name, rs.checkpoint_name,
-                       ra.source_name, ra.reference_url, ra.status, ra.origin_type, ra.description,
-                       ra.checked_at_utc, ra.valid_until_utc, ra.active, ra.created_by
-                FROM road_alerts ra
-                JOIN route_segments rs ON rs.id = ra.segment_id
-                JOIN routes r ON r.id = rs.route_id
-                WHERE ra.active = TRUE AND (? = '' OR CAST(rs.route_id AS VARCHAR) = ?)
-                ORDER BY ra.checked_at_utc DESC
-                """,
-                (rs, i) -> Map.ofEntries(
-                        Map.entry("id", JdbcHelper.uuid(rs.getString("id"))),
-                        Map.entry("segmentId", JdbcHelper.uuid(rs.getString("segment_id"))),
-                        Map.entry("routeId", JdbcHelper.uuid(rs.getString("route_id"))),
-                        Map.entry("routeCode", rs.getString("route_code")),
-                        Map.entry("segmentName", rs.getString("segment_name")),
-                        Map.entry("checkpointName", rs.getString("checkpoint_name")),
-                        Map.entry("sourceName", rs.getString("source_name")),
-                        Map.entry("referenceUrl", rs.getString("reference_url") != null ? rs.getString("reference_url") : ""),
-                        Map.entry("status", rs.getString("status")),
-                        Map.entry("originType", rs.getString("origin_type")),
-                        Map.entry("description", rs.getString("description") != null ? rs.getString("description") : ""),
-                        Map.entry("checkedAtUtc", JdbcHelper.instant(rs, "checked_at_utc").toString()),
-                        Map.entry("validUntilUtc", JdbcHelper.instant(rs, "valid_until_utc").toString()),
-                        Map.entry("active", rs.getBoolean("active")),
-                        Map.entry("createdBy", rs.getString("created_by"))
-                ),
-                routeFilter, routeFilter
+        org.springframework.jdbc.core.RowMapper<Map<String, Object>> mapper = (rs, i) -> Map.ofEntries(
+                Map.entry("id", JdbcHelper.uuid(rs.getString("id"))),
+                Map.entry("segmentId", JdbcHelper.uuid(rs.getString("segment_id"))),
+                Map.entry("routeId", JdbcHelper.uuid(rs.getString("route_id"))),
+                Map.entry("routeCode", rs.getString("route_code")),
+                Map.entry("segmentName", rs.getString("segment_name")),
+                Map.entry("checkpointName", rs.getString("checkpoint_name")),
+                Map.entry("sourceName", rs.getString("source_name")),
+                Map.entry("referenceUrl", rs.getString("reference_url") != null ? rs.getString("reference_url") : ""),
+                Map.entry("status", rs.getString("status")),
+                Map.entry("originType", rs.getString("origin_type")),
+                Map.entry("description", rs.getString("description") != null ? rs.getString("description") : ""),
+                Map.entry("checkedAtUtc", JdbcHelper.instant(rs, "checked_at_utc").toString()),
+                Map.entry("validUntilUtc", JdbcHelper.instant(rs, "valid_until_utc").toString()),
+                Map.entry("active", rs.getBoolean("active")),
+                Map.entry("createdBy", rs.getString("created_by"))
         );
+
+        List<Map<String, Object>> items;
+        if (asOfUtc != null && !asOfUtc.isBlank()) {
+            Instant asOf = Instant.parse(asOfUtc.trim());
+            items = jdbc.query(
+                    """
+                    SELECT ra.id, ra.segment_id, rs.route_id, r.code AS route_code, rs.name AS segment_name, rs.checkpoint_name,
+                           ra.source_name, ra.reference_url, ra.status, ra.origin_type, ra.description,
+                           ra.checked_at_utc, ra.valid_until_utc, ra.active, ra.created_by
+                    FROM road_alerts ra
+                    JOIN route_segments rs ON rs.id = ra.segment_id
+                    JOIN routes r ON r.id = rs.route_id
+                    WHERE ra.checked_at_utc <= ? AND ra.valid_until_utc >= ?
+                      AND (? = '' OR CAST(rs.route_id AS VARCHAR) = ?)
+                    ORDER BY ra.checked_at_utc DESC
+                    """,
+                    mapper,
+                    JdbcHelper.ts(asOf), JdbcHelper.ts(asOf), routeFilter, routeFilter
+            );
+        } else {
+            items = jdbc.query(
+                    """
+                    SELECT ra.id, ra.segment_id, rs.route_id, r.code AS route_code, rs.name AS segment_name, rs.checkpoint_name,
+                           ra.source_name, ra.reference_url, ra.status, ra.origin_type, ra.description,
+                           ra.checked_at_utc, ra.valid_until_utc, ra.active, ra.created_by
+                    FROM road_alerts ra
+                    JOIN route_segments rs ON rs.id = ra.segment_id
+                    JOIN routes r ON r.id = rs.route_id
+                    WHERE ra.active = TRUE AND ra.valid_until_utc > CURRENT_TIMESTAMP
+                      AND (? = '' OR CAST(rs.route_id AS VARCHAR) = ?)
+                    ORDER BY ra.checked_at_utc DESC
+                    """,
+                    mapper,
+                    routeFilter, routeFilter
+            );
+        }
         return Map.of("items", items);
     }
 
@@ -263,7 +294,7 @@ public class WeatherAndAlertsController {
 
     @PostMapping("/trips/{id}/official-sources-sync")
     public Map<String, Object> syncOfficialSources(@PathVariable UUID id, Authentication auth) {
-        Map<String, Object> trip = ops.requireTrip(id);
+        Map<String, Object> trip = ops.requireTripMutable(id);
         UUID routeId = JdbcHelper.uuid(trip.get("route_id"));
         List<Map<String, Object>> segments = jdbc.queryForList(
                 "SELECT id, checkpoint_name, latitude, longitude FROM route_segments WHERE route_id = ? ORDER BY sequence_order",

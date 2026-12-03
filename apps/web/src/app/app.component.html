@@ -70,12 +70,18 @@
             id="trip-top-select"
             [ngModel]="state.selectedTrip?.id"
             (ngModelChange)="state.onSelectTripId($event)"
-            class="h-9 px-2.5 rounded-lg bg-surface-container-low border border-[#cbd5e1] text-xs font-semibold text-primary max-w-[320px]"
+            class="h-9 px-2.5 rounded-lg bg-surface-container-low border border-[#cbd5e1] text-xs font-semibold text-primary max-w-[380px]"
           >
             <option *ngFor="let t of state.trips" [value]="t.id">
-              {{ t.routeCode }} · Bus {{ t.busPlate }} · {{ state.formatPeruTime(t.scheduledDepartureUtc) }} (v{{ t.version }})
+              {{ state.isHistoricalTrip(t) ? '[Histórico · ' + t.status + '] ' : '' }}{{ t.routeCode }} · Bus {{ t.busPlate }} · {{ state.formatPeruTime(t.scheduledDepartureUtc) }} (v{{ t.version }})
             </option>
           </select>
+          <span
+            *ngIf="state.isTripReadOnly"
+            class="hidden md:inline-flex items-center px-2 py-1 rounded bg-slate-100 border border-slate-300 text-slate-700 text-[11px] font-semibold whitespace-nowrap"
+          >
+            Solo lectura · {{ state.selectedTrip?.status }}
+          </span>
         </div>
       </div>
 
@@ -110,7 +116,7 @@
       <div *ngIf="state.errorMessage" class="p-3 rounded-lg bg-error-container border border-error/30 text-on-error-container text-xs font-medium flex items-center justify-between gap-2" role="alert" aria-live="assertive">
         <span><strong>{{ state.errorCode === 409 ? 'Conflicto operativo (409):' : 'Error:' }}</strong> {{ state.errorMessage }}</span>
         <div class="flex gap-2">
-          <button *ngIf="state.errorCode === 409 && state.selectedTrip" type="button" class="px-2 py-1 rounded bg-error text-on-error font-semibold" (click)="state.simulateContingency()">Actualizar evaluación</button>
+          <button *ngIf="state.errorCode === 409 && state.selectedTrip && !state.isTripReadOnly" type="button" class="px-2 py-1 rounded bg-error text-on-error font-semibold" (click)="state.simulateContingency()">Actualizar evaluación</button>
           <button type="button" class="underline font-semibold" (click)="state.errorMessage = null">Cerrar</button>
         </div>
       </div>

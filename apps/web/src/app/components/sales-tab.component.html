@@ -11,7 +11,12 @@
         >
           <div class="flex items-center justify-between mb-1">
             <span class="text-xs font-bold text-primary">{{ t.routeCode }} · Bus {{ t.busPlate }}</span>
-            <span class="text-xs font-mono font-bold text-primary">S/ {{ t.baseFarePen | number:'1.2-2' }}</span>
+            <div class="flex items-center gap-1.5">
+              <span *ngIf="state.isHistoricalTrip(t)" class="px-1.5 py-0.5 rounded bg-slate-200 text-slate-800 text-[10px] font-bold">
+                [Histórico · {{ t.status }}]
+              </span>
+              <span class="text-xs font-mono font-bold text-primary">S/ {{ t.baseFarePen | number:'1.2-2' }}</span>
+            </div>
           </div>
           <p class="text-xs text-secondary">{{ t.routeName }}</p>
           <p class="text-[11px] font-mono text-on-surface mt-1">
@@ -66,29 +71,32 @@
   <aside class="xl:col-span-4 flex flex-col gap-space-md">
     <article class="bg-surface-container-lowest rounded-xl p-space-lg border border-outline-variant/40 shadow-sm flex flex-col gap-3">
       <h2 class="text-base font-semibold text-primary">Emisión de Boleto Interno (PEN)</h2>
+      <div *ngIf="state.isTripReadOnly" class="p-2.5 rounded-lg bg-slate-100 border border-slate-300 text-slate-800 text-[11px] font-medium">
+        Viaje histórico ({{ trip.status }}) en solo lectura: no admite emisión ni anulación de boletos. Puedes pulsar un asiento ocupado para consultar su boleto emitido.
+      </div>
       <form class="flex flex-col gap-3" (ngSubmit)="state.sellTicket()">
         <div>
           <label class="block text-xs font-semibold text-secondary mb-1">Asiento seleccionado</label>
-          <input type="number" [(ngModel)]="state.saleForm.seatNumber" name="seatNumber" min="1" required class="w-full h-10 px-3 rounded-lg bg-surface-container-low text-sm font-mono font-bold text-primary" />
+          <input type="number" [(ngModel)]="state.saleForm.seatNumber" name="seatNumber" min="1" [disabled]="state.isTripReadOnly" required class="w-full h-10 px-3 rounded-lg bg-surface-container-low text-sm font-mono font-bold text-primary disabled:opacity-60" />
         </div>
         <div>
           <label class="block text-xs font-semibold text-secondary mb-1">Pasajero</label>
-          <select [(ngModel)]="state.saleForm.passengerId" name="passengerId" required class="w-full h-10 px-3 rounded-lg bg-surface-container-low text-xs">
+          <select [(ngModel)]="state.saleForm.passengerId" name="passengerId" [disabled]="state.isTripReadOnly" required class="w-full h-10 px-3 rounded-lg bg-surface-container-low text-xs disabled:opacity-60">
             <option *ngFor="let p of state.passengers" [value]="p.id">{{ p.fullName }} ({{ p.documentType }} {{ p.documentNumber }})</option>
           </select>
         </div>
         <div>
           <label class="block text-xs font-semibold text-secondary mb-1">Importe (S/ PEN)</label>
-          <input type="number" step="0.01" [(ngModel)]="state.saleForm.amountPen" name="amountPen" required class="w-full h-10 px-3 rounded-lg bg-surface-container-low text-sm font-mono font-bold" />
+          <input type="number" step="0.01" [(ngModel)]="state.saleForm.amountPen" name="amountPen" [disabled]="state.isTripReadOnly" required class="w-full h-10 px-3 rounded-lg bg-surface-container-low text-sm font-mono font-bold disabled:opacity-60" />
         </div>
         <div>
           <div class="flex items-center justify-between mb-1">
             <label class="text-xs font-semibold text-secondary">Idempotency-Key</label>
-            <button type="button" (click)="state.regenerateIdempotencyKey()" class="text-[11px] font-semibold text-primary underline">Nueva clave</button>
+            <button type="button" (click)="state.regenerateIdempotencyKey()" [disabled]="state.isTripReadOnly" class="text-[11px] font-semibold text-primary underline disabled:opacity-50">Nueva clave</button>
           </div>
-          <input type="text" [(ngModel)]="state.saleForm.idempotencyKey" name="idempotencyKey" required class="w-full h-9 px-3 rounded-lg bg-surface-container-low text-xs font-mono" />
+          <input type="text" [(ngModel)]="state.saleForm.idempotencyKey" name="idempotencyKey" [disabled]="state.isTripReadOnly" required class="w-full h-9 px-3 rounded-lg bg-surface-container-low text-xs font-mono disabled:opacity-60" />
         </div>
-        <button type="submit" [disabled]="state.busy" class="h-11 rounded-lg bg-primary hover:bg-primary-container text-on-primary text-sm font-semibold flex items-center justify-center gap-2">
+        <button type="submit" [disabled]="state.busy || state.isTripReadOnly" class="h-11 rounded-lg bg-primary hover:bg-primary-container text-on-primary text-sm font-semibold flex items-center justify-center gap-2 disabled:opacity-50 disabled:cursor-not-allowed">
           <span class="material-symbols-outlined text-[18px]">receipt_long</span> Emitir Boleto Interno
         </button>
       </form>
@@ -104,7 +112,7 @@
           <button type="button" (click)="state.printVoucher()" class="h-8 px-3 rounded bg-surface-container hover:bg-surface-container-high text-primary text-xs font-semibold">
             Imprimir comprobante
           </button>
-          <button *ngIf="tkt.saleStatus === 'VIGENTE'" type="button" (click)="state.cancelSale(tkt.saleId)" [disabled]="state.busy" class="h-8 px-3 rounded bg-error text-on-error text-xs font-semibold">
+          <button *ngIf="tkt.saleStatus === 'VIGENTE' && !state.isTripReadOnly" type="button" (click)="state.cancelSale(tkt.saleId)" [disabled]="state.busy" class="h-8 px-3 rounded bg-error text-on-error text-xs font-semibold">
             Anular venta y liberar asiento
           </button>
         </div>

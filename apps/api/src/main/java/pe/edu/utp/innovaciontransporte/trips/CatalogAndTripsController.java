@@ -23,6 +23,7 @@ import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 import pe.edu.utp.innovaciontransporte.common.AuditService;
 import pe.edu.utp.innovaciontransporte.common.JdbcHelper;
+import pe.edu.utp.innovaciontransporte.common.TripOperationsSupport;
 
 import java.math.BigDecimal;
 import java.sql.Types;
@@ -43,10 +44,12 @@ public class CatalogAndTripsController {
 
     private final JdbcTemplate jdbc;
     private final AuditService audit;
+    private final TripOperationsSupport ops;
 
-    public CatalogAndTripsController(JdbcTemplate jdbc, AuditService audit) {
+    public CatalogAndTripsController(JdbcTemplate jdbc, AuditService audit, TripOperationsSupport ops) {
         this.jdbc = jdbc;
         this.audit = audit;
+        this.ops = ops;
     }
 
     @GetMapping("/passengers")
@@ -413,6 +416,7 @@ public class CatalogAndTripsController {
             @Valid @RequestBody ActualTimesRequest body,
             Authentication auth
     ) {
+        ops.requireTripMutable(id);
         Instant dep = Instant.parse(body.actualDepartureUtc());
         Instant arr = Instant.parse(body.actualArrivalUtc());
         if (!arr.isAfter(dep)) {

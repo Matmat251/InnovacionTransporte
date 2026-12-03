@@ -7,6 +7,7 @@ import jakarta.validation.constraints.Pattern;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.core.Authentication;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
@@ -48,6 +49,54 @@ public class ContingenciesController {
         this.ops = ops;
     }
 
+    @GetMapping("/trips/{id}/contingency-history")
+    public Map<String, Object> listContingencyHistory(@PathVariable UUID id) {
+        ops.requireTrip(id);
+        List<Map<String, Object>> decisions = jdbc.query(
+                """
+                SELECT cd.id, cd.simulation_id, cd.initial_trip_id, cd.affected_trip_id, cd.action_type,
+                       prevb.plate AS previous_bus_plate, assb.plate AS assigned_bus_plate,
+                       cd.relocated_trip_id, relr.code AS relocated_route_code,
+                       cd.new_departure_utc, cd.reassigned_tickets, cd.reassigned_parcels,
+                       cd.rationale, cd.decided_by, cd.decided_at_utc,
+                       cs.risk_level, cs.margin_minutes, cs.options_json
+                FROM contingency_decisions cd
+                LEFT JOIN buses prevb ON prevb.id = cd.previous_bus_id
+                LEFT JOIN buses assb ON assb.id = cd.assigned_bus_id
+                LEFT JOIN trips relt ON relt.id = cd.relocated_trip_id
+                LEFT JOIN routes relr ON relr.id = relt.route_id
+                LEFT JOIN contingency_simulations cs ON cs.id = cd.simulation_id
+                WHERE cd.initial_trip_id = ? OR cd.affected_trip_id = ? OR cd.relocated_trip_id = ?
+                ORDER BY cd.decided_at_utc DESC
+                """,
+                (rs, i) -> {
+                    Map<String, Object> row = new LinkedHashMap<>();
+                    row.put("id", JdbcHelper.uuid(rs.getString("id")));
+                    row.put("simulationId", JdbcHelper.uuid(rs.getString("simulation_id")));
+                    row.put("initialTripId", JdbcHelper.uuid(rs.getString("initial_trip_id")));
+                    row.put("affectedTripId", rs.getString("affected_trip_id") != null ? JdbcHelper.uuid(rs.getString("affected_trip_id")) : null);
+                    row.put("actionType", rs.getString("action_type"));
+                    row.put("previousBusPlate", rs.getString("previous_bus_plate") != null ? rs.getString("previous_bus_plate") : "");
+                    row.put("assignedBusPlate", rs.getString("assigned_bus_plate") != null ? rs.getString("assigned_bus_plate") : "");
+                    row.put("relocatedTripId", rs.getString("relocated_trip_id") != null ? JdbcHelper.uuid(rs.getString("relocated_trip_id")) : null);
+                    row.put("relocatedRouteCode", rs.getString("relocated_route_code") != null ? rs.getString("relocated_route_code") : "");
+                    Instant newDep = JdbcHelper.instant(rs, "new_departure_utc");
+                    row.put("newDepartureUtc", newDep != null ? newDep.toString() : null);
+                    row.put("reassignedTickets", rs.getInt("reassigned_tickets"));
+                    row.put("reassignedParcels", rs.getInt("reassigned_parcels"));
+                    row.put("rationale", rs.getString("rationale"));
+                    row.put("decidedBy", rs.getString("decided_by"));
+                    row.put("decidedAtUtc", JdbcHelper.instant(rs, "decided_at_utc").toString());
+                    row.put("riskLevel", rs.getString("risk_level") != null ? rs.getString("risk_level") : "");
+                    row.put("marginMinutes", rs.getObject("margin_minutes") != null ? ((Number) rs.getObject("margin_minutes")).intValue() : null);
+                    row.put("optionsJson", rs.getString("options_json") != null ? rs.getString("options_json") : "[]");
+                    return row;
+                },
+                id, id, id
+        );
+        return Map.of("tripId", id, "decisions", decisions);
+    }
+
     @PostMapping("/trips/{id}/contingency-simulations")
     @Transactional
     public Map<String, Object> simulateContingency(
@@ -55,7 +104,7 @@ public class ContingenciesController {
             @RequestBody(required = false) SimulationRequest body,
             Authentication auth
     ) {
-        Map<String, Object> initialTrip = ops.requireTrip(id);
+        Map<String, Object> initialTrip = ops.requireTripMutable(id);
         UUID busId = JdbcHelper.uuid(initialTrip.get("bus_id"));
         Instant initialArrivalUtc = JdbcHelper.instant(initialTrip.get("scheduled_arrival_utc"));
         int turnaround = ((Number) initialTrip.get("turnaround_minutes")).intValue();
@@ -338,6 +387,12 @@ public class ContingenciesController {
             throw new NoSuchElementException("Viaje afectado no encontrado.");
         }
         Map<String, Object> targetTrip = lockedTrips.get(0);
+        if (TripOperationsSupport.isTripReadOnly(targetTrip)) {
+            throw new IllegalStateException(
+                    "El viaje histórico está en estado " + targetTrip.get("status")
+                            + " (solo lectura auditada) y no admite nuevas decisiones."
+            );
+        }
         int currentVersion = ((Number) targetTrip.get("version")).intValue();
         if (currentVersion != body.expectedTripVersion()) {
             throw new IllegalStateException(
@@ -347,7 +402,7 @@ public class ContingenciesController {
         }
 
         boolean isCancellationAction = "CANCELAR_VIAJE".equals(body.actionType()) || "CANCELAR_Y_REUBICAR".equals(body.actionType());
-        UUID initialRouteId = JdbcHelper.uuid(ops.requireTrip(id).get("route_id"));
+        UUID initialRouteId = JdbcHelper.uuid(ops.requireTripMutable(id).get("route_id"));
         UUID targetRouteId = JdbcHelper.uuid(targetTrip.get("route_id"));
         List<String> closedAlerts = ops.findActiveClosureDescriptions(initialRouteId, targetRouteId);
         if (!closedAlerts.isEmpty() && !isCancellationAction) {

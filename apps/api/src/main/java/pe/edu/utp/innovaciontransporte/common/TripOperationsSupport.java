@@ -33,6 +33,25 @@ public class TripOperationsSupport {
         return rows.get(0);
     }
 
+    public static boolean isTripReadOnly(Map<String, Object> trip) {
+        if (trip == null) {
+            return false;
+        }
+        String status = String.valueOf(trip.get("status"));
+        return "COMPLETADO".equals(status) || "CANCELADO".equals(status);
+    }
+
+    public Map<String, Object> requireTripMutable(UUID tripId) {
+        Map<String, Object> trip = requireTrip(tripId);
+        if (isTripReadOnly(trip)) {
+            throw new IllegalStateException(
+                    "El viaje histórico está en estado " + trip.get("status")
+                            + " (solo lectura auditada) y no admite modificaciones ni nuevos pronósticos."
+            );
+        }
+        return trip;
+    }
+
     public List<Map<String, Object>> loadLatestWeather(UUID tripId) {
         return jdbc.query(
                 """
@@ -60,9 +79,11 @@ public class TripOperationsSupport {
                         m.put("source", "SIN_CONSULTA");
                         m.put("units", "mm, %, C, km/h, m");
                     } else {
+                        String source = rs.getString("source");
                         Instant expires = JdbcHelper.instant(rs, "expires_at_utc");
-                        m.put("dataStatus", (expires != null && expires.isBefore(Instant.now())) ? "VENCIDO" : dataStatus);
-                        m.put("source", rs.getString("source"));
+                        boolean expired = !"OPEN_METEO_ARCHIVE".equals(source) && expires != null && expires.isBefore(Instant.now());
+                        m.put("dataStatus", expired ? "VENCIDO" : dataStatus);
+                        m.put("source", source);
                         m.put("latitude", rs.getBigDecimal("latitude"));
                         m.put("longitude", rs.getBigDecimal("longitude"));
                         m.put("validAtUtc", JdbcHelper.instant(rs, "valid_at_utc").toString());

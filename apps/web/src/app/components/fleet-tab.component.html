@@ -47,11 +47,18 @@
 
     <article class="bg-surface-container-lowest rounded-xl p-space-lg border border-outline-variant/40 shadow-sm" *ngIf="state.selectedTrip as trip">
       <h2 class="text-base font-semibold text-primary mb-3">Registrar Tiempos Reales del Viaje ({{ trip.routeCode }})</h2>
+      <div *ngIf="state.isTripReadOnly" class="mb-3 p-2.5 rounded-lg bg-slate-100 border border-slate-300 text-slate-800 text-[11px] flex flex-col gap-1">
+        <strong>Viaje cerrado ({{ trip.status }}) — Registro histórico de solo lectura:</strong>
+        <span *ngIf="trip.actualDepartureUtc && trip.actualArrivalUtc" class="font-mono">
+          Salida real: {{ state.formatPeruTime(trip.actualDepartureUtc) }} · Llegada real: {{ state.formatPeruTime(trip.actualArrivalUtc) }}
+        </span>
+        <span *ngIf="trip.incidentNotes">Incidencia: {{ trip.incidentNotes }}</span>
+      </div>
       <form class="flex flex-col gap-2.5" (ngSubmit)="state.saveActualTimes()">
-        <input type="text" [(ngModel)]="state.actualTimesForm.actualDepartureUtc" name="actualDep" placeholder="Salida real UTC ISO (ej. 2026-11-20T12:45:00Z)" required class="h-9 px-3 rounded-lg bg-surface-container-low text-xs font-mono" />
-        <input type="text" [(ngModel)]="state.actualTimesForm.actualArrivalUtc" name="actualArr" placeholder="Llegada real UTC ISO (ej. 2026-11-20T21:10:00Z)" required class="h-9 px-3 rounded-lg bg-surface-container-low text-xs font-mono" />
-        <input type="text" [(ngModel)]="state.actualTimesForm.incidentNotes" name="incidentNotes" placeholder="Notas de incidencia en ruta" class="h-9 px-3 rounded-lg bg-surface-container-low text-xs" />
-        <button type="submit" [disabled]="state.busy" class="h-9 rounded-lg bg-primary text-on-primary text-xs font-semibold">Guardar Horarios Reales</button>
+        <input type="text" [(ngModel)]="state.actualTimesForm.actualDepartureUtc" name="actualDep" [disabled]="state.isTripReadOnly" placeholder="Salida real UTC ISO (ej. 2026-11-20T12:45:00Z)" required class="h-9 px-3 rounded-lg bg-surface-container-low text-xs font-mono disabled:opacity-60" />
+        <input type="text" [(ngModel)]="state.actualTimesForm.actualArrivalUtc" name="actualArr" [disabled]="state.isTripReadOnly" placeholder="Llegada real UTC ISO (ej. 2026-11-20T21:10:00Z)" required class="h-9 px-3 rounded-lg bg-surface-container-low text-xs font-mono disabled:opacity-60" />
+        <input type="text" [(ngModel)]="state.actualTimesForm.incidentNotes" name="incidentNotes" [disabled]="state.isTripReadOnly" placeholder="Notas de incidencia en ruta" class="h-9 px-3 rounded-lg bg-surface-container-low text-xs disabled:opacity-60" />
+        <button type="submit" [disabled]="state.busy || state.isTripReadOnly" class="h-9 rounded-lg bg-primary text-on-primary text-xs font-semibold disabled:opacity-50 disabled:cursor-not-allowed">Guardar Horarios Reales</button>
       </form>
     </article>
   </div>

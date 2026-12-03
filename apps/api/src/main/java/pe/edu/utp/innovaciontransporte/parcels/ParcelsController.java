@@ -19,6 +19,7 @@ import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 import pe.edu.utp.innovaciontransporte.common.AuditService;
 import pe.edu.utp.innovaciontransporte.common.JdbcHelper;
+import pe.edu.utp.innovaciontransporte.common.TripOperationsSupport;
 
 import java.math.BigDecimal;
 import java.math.RoundingMode;
@@ -42,24 +43,19 @@ public class ParcelsController {
 
     private final JdbcTemplate jdbc;
     private final AuditService audit;
+    private final TripOperationsSupport ops;
 
-    public ParcelsController(JdbcTemplate jdbc, AuditService audit) {
+    public ParcelsController(JdbcTemplate jdbc, AuditService audit, TripOperationsSupport ops) {
         this.jdbc = jdbc;
         this.audit = audit;
+        this.ops = ops;
     }
 
     @PostMapping("/parcels")
     @ResponseStatus(HttpStatus.CREATED)
     @Transactional
     public Map<String, Object> createParcel(@Valid @RequestBody CreateParcelRequest body, Authentication auth) {
-        List<Map<String, Object>> tripRows = jdbc.queryForList(
-                "SELECT id, route_id, origin_terminal_code, destination_terminal_code FROM trips WHERE id = ?",
-                body.tripId()
-        );
-        if (tripRows.isEmpty()) {
-            throw new NoSuchElementException("Viaje no encontrado: " + body.tripId());
-        }
-        Map<String, Object> trip = tripRows.get(0);
+        Map<String, Object> trip = ops.requireTripMutable(body.tripId());
         UUID parcelId = UUID.randomUUID();
         String trackingCode = "ENC-" + parcelId.toString().substring(0, 8).toUpperCase();
         String actor = auth != null ? auth.getName() : "sistema";
@@ -173,13 +169,14 @@ public class ParcelsController {
             Authentication auth
     ) {
         List<Map<String, Object>> rows = jdbc.queryForList(
-                "SELECT id, tracking_code, status FROM parcels WHERE id = ? FOR UPDATE",
+                "SELECT id, trip_id, tracking_code, status FROM parcels WHERE id = ? FOR UPDATE",
                 id
         );
         if (rows.isEmpty()) {
             throw new NoSuchElementException("Encomienda no encontrada: " + id);
         }
         Map<String, Object> parcel = rows.get(0);
+        ops.requireTripMutable(JdbcHelper.uuid(parcel.get("trip_id")));
         String currentStatus = String.valueOf(parcel.get("status"));
         Set<String> allowed = VALID_TRANSITIONS.get(currentStatus);
 

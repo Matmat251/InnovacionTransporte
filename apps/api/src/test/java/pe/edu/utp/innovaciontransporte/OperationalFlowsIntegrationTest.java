@@ -2,7 +2,10 @@ package pe.edu.utp.innovaciontransporte;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import org.junit.jupiter.api.MethodOrderer;
+import org.junit.jupiter.api.Order;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.TestMethodOrder;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.web.server.LocalServerPort;
@@ -39,6 +42,7 @@ import static org.assertj.core.api.Assertions.assertThat;
         }
 )
 @ActiveProfiles("test")
+@TestMethodOrder(MethodOrderer.OrderAnnotation.class)
 class OperationalFlowsIntegrationTest {
 
     private static final String TRIP_1_ID = "55555555-5555-5555-5555-555555555501";
@@ -54,6 +58,7 @@ class OperationalFlowsIntegrationTest {
     private ObjectMapper objectMapper;
 
     @Test
+    @Order(1)
     void rbacAndCsrfProtectionWorkAcrossRoles() throws Exception {
         SessionClient operador = login("operador.hyo", "Demo2026!");
         HttpResponse<String> meOp = operador.get("/api/v1/auth/me");
@@ -119,6 +124,7 @@ class OperationalFlowsIntegrationTest {
     }
 
     @Test
+    @Order(2)
     void concurrentSalesEnforceSingleSeatLockIdempotencyAndCancellation() throws Exception {
         SessionClient clientA = login("operador.hyo", "Demo2026!");
         SessionClient clientB = login("admin", "Demo2026!");
@@ -189,6 +195,7 @@ class OperationalFlowsIntegrationTest {
     }
 
     @Test
+    @Order(3)
     void parcelsEnforceStateTransitionsAndReportsSeparateRevenues() throws Exception {
         SessionClient op = login("operador.hyo", "Demo2026!");
 
@@ -241,6 +248,7 @@ class OperationalFlowsIntegrationTest {
     }
 
     @Test
+    @Order(4)
     void contingencyAcceptanceDemoHandlesReserveBusStaleVersionClosureAndRiskFallback() throws Exception {
         SessionClient op = login("operador.hyo", "Demo2026!");
 
@@ -388,6 +396,7 @@ class OperationalFlowsIntegrationTest {
     }
 
     @Test
+    @Order(5)
     void cancellationsRelocationWhatIfAndDescentStressWorkEndToEnd() throws Exception {
         SessionClient admin = login("admin", "Demo2026!");
 
@@ -565,6 +574,91 @@ class OperationalFlowsIntegrationTest {
         assertThat(rescueJson.path("reassignedTickets").asInt()).isEqualTo(1);
         assertThat(rescueJson.path("reassignedParcels").asInt()).isEqualTo(1);
         assertThat(objectMapper.readTree(admin.get("/api/v1/tickets/" + srcTicketId).body()).path("tripId").asText()).isEqualTo(tripDstId);
+    }
+
+    @Test
+    @Order(6)
+    void historicalTripsAreReadOnlyAndExposeFrozenAuditHistory() throws Exception {
+        SessionClient admin = login("admin", "Demo2026!");
+        String histCase1Id = "55555555-5555-5555-5555-555555555591";
+        String histCase2Id = "55555555-5555-5555-5555-555555555592";
+
+        // Caso 1 (22/03/2026, LIM-HYO-01 COMPLETADO): expone historial completo congelado
+        HttpResponse<String> w1 = admin.get("/api/v1/trips/" + histCase1Id + "/weather");
+        assertThat(w1.statusCode()).isEqualTo(200);
+        JsonNode w1Json = objectMapper.readTree(w1.body());
+        assertThat(w1Json.path("overallStatus").asText()).isEqualTo("VIGENTE");
+        assertThat(w1Json.path("observations").get(2).path("source").asText()).isEqualTo("OPEN_METEO_ARCHIVE");
+        assertThat(w1Json.path("observations").get(2).path("weatherCode").asInt()).isEqualTo(75);
+
+        HttpResponse<String> cop1 = admin.get("/api/v1/trips/" + histCase1Id + "/copilot-advisories");
+        assertThat(cop1.statusCode()).isEqualTo(200);
+        assertThat(objectMapper.readTree(cop1.body()).path("advisories").size()).isGreaterThanOrEqualTo(1);
+
+        HttpResponse<String> ch1 = admin.get("/api/v1/trips/" + histCase1Id + "/contingency-history");
+        assertThat(ch1.statusCode()).isEqualTo(200);
+        assertThat(objectMapper.readTree(ch1.body()).path("decisions").size()).isGreaterThanOrEqualTo(1);
+
+        HttpResponse<String> alerts1 = admin.get(
+                "/api/v1/road-alerts?routeId=33333333-3333-3333-3333-333333333301&asOfUtc=2026-03-22T18:00:00Z");
+        assertThat(alerts1.statusCode()).isEqualTo(200);
+        assertThat(objectMapper.readTree(alerts1.body()).path("items").get(0).path("status").asText())
+                .isEqualTo("TRANSITO_RESTRINGIDO");
+
+        // Caso 2 (25/02/2026, HYO-LIM-01 CANCELADO): expone rescate CANCELAR_Y_REUBICAR y cierre CERRADO
+        HttpResponse<String> ch2 = admin.get("/api/v1/trips/" + histCase2Id + "/contingency-history");
+        assertThat(ch2.statusCode()).isEqualTo(200);
+        assertThat(objectMapper.readTree(ch2.body()).path("decisions").get(0).path("actionType").asText())
+                .isEqualTo("CANCELAR_Y_REUBICAR");
+
+        HttpResponse<String> alerts2 = admin.get(
+                "/api/v1/road-alerts?routeId=33333333-3333-3333-3333-333333333302&asOfUtc=2026-02-25T13:00:00Z");
+        assertThat(alerts2.statusCode()).isEqualTo(200);
+        assertThat(objectMapper.readTree(alerts2.body()).path("items").get(0).path("status").asText())
+                .isEqualTo("CERRADO");
+
+        // Toda mutación sobre viaje histórico COMPLETADO devuelve 409 Conflict
+        assertThat(admin.post("/api/v1/trips/" + histCase1Id + "/weather-refreshes?force=true", Map.of(), null).statusCode())
+                .isEqualTo(409);
+        assertThat(admin.post("/api/v1/trips/" + histCase1Id + "/official-sources-sync", Map.of(), null).statusCode())
+                .isEqualTo(409);
+        assertThat(admin.post("/api/v1/trips/" + histCase1Id + "/risk-assessments", Map.of(), null).statusCode())
+                .isEqualTo(409);
+        assertThat(admin.post("/api/v1/trips/" + histCase1Id + "/copilot-advisories", Map.of(), null).statusCode())
+                .isEqualTo(409);
+        assertThat(admin.post("/api/v1/trips/" + histCase1Id + "/what-if-dispatch", Map.of(), null).statusCode())
+                .isEqualTo(409);
+        assertThat(admin.post("/api/v1/trips/" + histCase1Id + "/contingency-simulations", Map.of(), null).statusCode())
+                .isEqualTo(409);
+        assertThat(admin.post("/api/v1/sales", Map.of(
+                "tripId", histCase1Id,
+                "seatNumber", 30,
+                "passengerId", PASSENGER_1_ID,
+                "amountPen", "65.00"
+        ), "hist-readonly-" + UUID.randomUUID()).statusCode()).isEqualTo(409);
+        assertThat(admin.post("/api/v1/parcels", Map.of(
+                "tripId", histCase1Id,
+                "senderName", "Rem Hist",
+                "recipientName", "Dest Hist",
+                "weightKg", 5.0,
+                "amountPen", "20.00"
+        ), null).statusCode()).isEqualTo(409);
+
+        String actJson = objectMapper.writeValueAsString(Map.of(
+                "actualDepartureUtc", "2026-03-22T18:10:00Z",
+                "actualArrivalUtc", "2026-03-23T03:05:00Z",
+                "incidentNotes", "Intento de modificación sobre histórico"
+        ));
+        HttpRequest putActual = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + "/api/v1/trips/" + histCase1Id + "/actual-times"))
+                .header("Content-Type", "application/json")
+                .header("X-XSRF-TOKEN", admin.csrfToken)
+                .PUT(HttpRequest.BodyPublishers.ofString(actJson))
+                .build();
+        assertThat(admin.http.send(putActual, HttpResponse.BodyHandlers.ofString()).statusCode()).isEqualTo(409);
+
+        // Guard de ventana Open-Meteo [-6h, +72h] también aplica sobre viajes PROGRAMADO fuera de rango
+        assertThat(admin.post("/api/v1/trips/" + TRIP_1_ID + "/weather-refreshes?force=true", Map.of(), null).statusCode())
+                .isEqualTo(409);
     }
 
     private SessionClient login(String username, String password) throws Exception {

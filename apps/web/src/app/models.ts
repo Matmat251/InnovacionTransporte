@@ -36,9 +36,12 @@ export interface TripItem {
   destinationTerminalCode: string;
   scheduledDepartureUtc: string;
   scheduledArrivalUtc: string;
+  actualDepartureUtc?: string;
+  actualArrivalUtc?: string;
   turnaroundMinutes: number;
   baseFarePen: number;
   status: string;
+  incidentNotes?: string;
   version: number;
   soldTicketsCount: number;
   parcelCount: number;
@@ -267,6 +270,27 @@ export interface ContingencySimulation {
   hasActiveRoadClosure: boolean;
   closedSegmentAlerts: string[];
   options: ContingencyOption[];
+}
+
+export interface ContingencyDecisionHistoryItem {
+  id: string;
+  simulationId: string;
+  initialTripId: string;
+  affectedTripId: string | null;
+  actionType: string;
+  previousBusPlate: string;
+  assignedBusPlate: string;
+  relocatedTripId: string | null;
+  relocatedRouteCode: string;
+  newDepartureUtc: string | null;
+  reassignedTickets: number;
+  reassignedParcels: number;
+  rationale: string;
+  decidedBy: string;
+  decidedAtUtc: string;
+  riskLevel: string;
+  marginMinutes: number | null;
+  optionsJson: string;
 }
 
 export interface ChartNode {

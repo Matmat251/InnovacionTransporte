@@ -116,7 +116,7 @@ public class RiskAndCopilotController {
 
     @PostMapping("/trips/{id}/risk-assessments")
     public Map<String, Object> evaluateRisk(@PathVariable UUID id, Authentication auth) {
-        Map<String, Object> trip = ops.requireTrip(id);
+        Map<String, Object> trip = ops.requireTripMutable(id);
         UUID routeId = JdbcHelper.uuid(trip.get("route_id"));
         String routeCode = jdbc.queryForObject("SELECT code FROM routes WHERE id = ?", String.class, routeId);
         Instant depUtc = JdbcHelper.instant(trip.get("scheduled_departure_utc"));
@@ -213,10 +213,42 @@ public class RiskAndCopilotController {
         return result;
     }
 
+    @GetMapping("/trips/{id}/copilot-advisories")
+    public Map<String, Object> listCopilotAdvisories(@PathVariable UUID id) {
+        ops.requireTrip(id);
+        List<Map<String, Object>> items = jdbc.query(
+                """
+                SELECT id, trip_id, status, provider, model, dictamen_ejecutivo, accion_recomendada,
+                       justificacion_auditoria, comunicado_operativo, latency_ms, created_by, created_at_utc
+                FROM copilot_advisories
+                WHERE trip_id = ?
+                ORDER BY created_at_utc DESC
+                """,
+                (rs, i) -> {
+                    Map<String, Object> row = new LinkedHashMap<>();
+                    row.put("id", JdbcHelper.uuid(rs.getString("id")));
+                    row.put("tripId", JdbcHelper.uuid(rs.getString("trip_id")));
+                    row.put("status", rs.getString("status"));
+                    row.put("provider", rs.getString("provider"));
+                    row.put("model", rs.getString("model"));
+                    row.put("dictamenEjecutivo", rs.getString("dictamen_ejecutivo"));
+                    row.put("accionRecomendada", rs.getString("accion_recomendada"));
+                    row.put("justificacionAuditoria", rs.getString("justificacion_auditoria"));
+                    row.put("comunicadoOperativo", rs.getString("comunicado_operativo"));
+                    row.put("latencyMs", rs.getBigDecimal("latency_ms"));
+                    row.put("createdBy", rs.getString("created_by"));
+                    row.put("generatedAtUtc", JdbcHelper.instant(rs, "created_at_utc").toString());
+                    return row;
+                },
+                id
+        );
+        return Map.of("tripId", id, "advisories", items);
+    }
+
     @PostMapping("/trips/{id}/copilot-advisories")
     public Map<String, Object> generateCopilotAdvisory(@PathVariable UUID id, Authentication auth) {
         long startedNs = System.nanoTime();
-        Map<String, Object> trip = ops.requireTrip(id);
+        Map<String, Object> trip = ops.requireTripMutable(id);
         UUID routeId = JdbcHelper.uuid(trip.get("route_id"));
         UUID busId = JdbcHelper.uuid(trip.get("bus_id"));
         Map<String, Object> route = jdbc.queryForMap("SELECT code, name FROM routes WHERE id = ?", routeId);
@@ -459,7 +491,7 @@ public class RiskAndCopilotController {
 
     @PostMapping("/trips/{id}/what-if-dispatch")
     public Map<String, Object> simulateWhatIfDispatch(@PathVariable UUID id, Authentication auth) {
-        Map<String, Object> trip = ops.requireTrip(id);
+        Map<String, Object> trip = ops.requireTripMutable(id);
         UUID routeId = JdbcHelper.uuid(trip.get("route_id"));
         Map<String, Object> baseRoute = jdbc.queryForMap(
                 "SELECT id, code, name, origin_terminal_id, destination_terminal_id, standard_duration_minutes FROM routes WHERE id = ?",

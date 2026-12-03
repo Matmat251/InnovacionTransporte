@@ -4,6 +4,7 @@ import {
   AuditLogEntry,
   BusItem,
   ChartNode,
+  ContingencyDecisionHistoryItem,
   ContingencyOption,
   ContingencySimulation,
   CopilotAdvisoryPayload,
@@ -56,6 +57,7 @@ export class PortalStateService {
   availableSegments: RouteSegment[] = [];
   latestRisk: RiskAssessmentItem | null = null;
   simulation: ContingencySimulation | null = null;
+  contingencyHistory: ContingencyDecisionHistoryItem[] = [];
   whatIfResult: WhatIfDispatchResult | null = null;
   descentStress: DescentStressResult | null = null;
   officialSync: OfficialSyncPayload | null = null;
@@ -221,12 +223,32 @@ export class PortalStateService {
     this.loadReportsAndCatalogs();
   }
 
+  isHistoricalTrip(trip: TripItem | null = this.selectedTrip): boolean {
+    return !!trip && (trip.status === 'COMPLETADO' || trip.status === 'CANCELADO');
+  }
+
+  get isTripReadOnly(): boolean {
+    return this.isHistoricalTrip(this.selectedTrip);
+  }
+
+  isParcelTripReadOnly(tripId: string): boolean {
+    const t = this.trips.find((item) => item.id === tripId) || null;
+    return this.isHistoricalTrip(t);
+  }
+
+  private blockIfReadOnly(): boolean {
+    if (!this.isTripReadOnly) return false;
+    this.infoMessage = `Viaje histórico (${this.selectedTrip?.status}): modo solo lectura, sin modificaciones ni nuevos pronósticos.`;
+    return true;
+  }
+
   loadTrips(): void {
     this.http.get<{ items: TripItem[] }>('/api/v1/trips').subscribe({
       next: (res) => {
         this.trips = res.items;
         if (!this.selectedTrip && res.items.length > 0) {
-          this.selectTrip(res.items[0]);
+          const defaultTrip = res.items.find((t) => !this.isHistoricalTrip(t)) || res.items[0];
+          this.selectTrip(defaultTrip);
         } else if (this.selectedTrip) {
           const updated = res.items.find((t) => t.id === this.selectedTrip?.id);
           if (updated) {
@@ -247,6 +269,7 @@ export class PortalStateService {
   selectTrip(trip: TripItem): void {
     this.selectedTrip = trip;
     this.simulation = null;
+    this.contingencyHistory = [];
     this.whatIfResult = null;
     this.officialSync = null;
     this.copilotAdvisory = null;
@@ -257,9 +280,12 @@ export class PortalStateService {
       this.alertForm.segmentId = routeSegs[0].id;
     }
     this.saleForm.amountPen = trip.baseFarePen;
+    const readOnly = this.isHistoricalTrip(trip);
     this.loadWeather(trip.id);
-    this.loadRoadAlerts(trip.routeId);
+    this.loadRoadAlerts(trip.routeId, readOnly ? trip.scheduledDepartureUtc : undefined);
     this.loadRisk(trip.id);
+    this.loadCopilotHistory(trip.id);
+    this.loadContingencyHistory(trip.id);
     this.loadDescentStress(trip.id);
     this.loadSeats(trip.id);
   }
@@ -283,7 +309,7 @@ export class PortalStateService {
   }
 
   refreshWeather(): void {
-    if (!this.selectedTrip) return;
+    if (!this.selectedTrip || this.blockIfReadOnly()) return;
     this.busy = true;
     this.http.post<WeatherPayload>(`/api/v1/trips/${this.selectedTrip.id}/weather-refreshes?force=true`, {}).subscribe({
       next: (d) => {
@@ -296,14 +322,17 @@ export class PortalStateService {
     });
   }
 
-  loadRoadAlerts(routeId: string): void {
-    this.http.get<{ items: RoadAlertItem[] }>(`/api/v1/road-alerts?routeId=${routeId}`).subscribe({
+  loadRoadAlerts(routeId: string, asOfUtc?: string): void {
+    const query = asOfUtc
+      ? `routeId=${routeId}&asOfUtc=${encodeURIComponent(asOfUtc)}`
+      : `routeId=${routeId}`;
+    this.http.get<{ items: RoadAlertItem[] }>(`/api/v1/road-alerts?${query}`).subscribe({
       next: (res) => (this.roadAlerts = res.items),
     });
   }
 
   createRoadAlert(): void {
-    if (!this.alertForm.segmentId) return;
+    if (!this.alertForm.segmentId || this.blockIfReadOnly()) return;
     this.busy = true;
     const validUntilUtc = new Date(Date.now() + 6 * 3600 * 1000).toISOString();
     this.http.post('/api/v1/road-alerts', { ...this.alertForm, validUntilUtc }).subscribe({
@@ -321,6 +350,7 @@ export class PortalStateService {
   }
 
   clearSegmentAlert(segmentId: string): void {
+    if (this.blockIfReadOnly()) return;
     this.busy = true;
     const validUntilUtc = new Date(Date.now() + 6 * 3600 * 1000).toISOString();
     this.http
@@ -344,7 +374,7 @@ export class PortalStateService {
   }
 
   syncOfficialSources(): void {
-    if (!this.selectedTrip) return;
+    if (!this.selectedTrip || this.blockIfReadOnly()) return;
     this.busy = true;
     this.http.post<OfficialSyncPayload>(`/api/v1/trips/${this.selectedTrip.id}/official-sources-sync`, {}).subscribe({
       next: (res) => {
@@ -363,8 +393,20 @@ export class PortalStateService {
     });
   }
 
+  loadCopilotHistory(tripId: string): void {
+    this.http.get<{ advisories: CopilotAdvisoryPayload[] }>(`/api/v1/trips/${tripId}/copilot-advisories`).subscribe({
+      next: (res) => (this.copilotAdvisory = res.advisories?.[0] || null),
+    });
+  }
+
+  loadContingencyHistory(tripId: string): void {
+    this.http.get<{ decisions: ContingencyDecisionHistoryItem[] }>(`/api/v1/trips/${tripId}/contingency-history`).subscribe({
+      next: (res) => (this.contingencyHistory = res.decisions || []),
+    });
+  }
+
   evaluateRisk(): void {
-    if (!this.selectedTrip) return;
+    if (!this.selectedTrip || this.blockIfReadOnly()) return;
     this.busy = true;
     this.http.post<RiskAssessmentItem>(`/api/v1/trips/${this.selectedTrip.id}/risk-assessments`, {}).subscribe({
       next: (res) => {
@@ -377,7 +419,7 @@ export class PortalStateService {
   }
 
   generateCopilotAdvisory(): void {
-    if (!this.selectedTrip) return;
+    if (!this.selectedTrip || this.blockIfReadOnly()) return;
     this.busy = true;
     this.http.post<CopilotAdvisoryPayload>(`/api/v1/trips/${this.selectedTrip.id}/copilot-advisories`, {}).subscribe({
       next: (res) => {
@@ -400,7 +442,7 @@ export class PortalStateService {
   }
 
   runWhatIfDispatch(): void {
-    if (!this.selectedTrip) return;
+    if (!this.selectedTrip || this.blockIfReadOnly()) return;
     this.busy = true;
     this.http.post<WhatIfDispatchResult>(`/api/v1/trips/${this.selectedTrip.id}/what-if-dispatch`, {}).subscribe({
       next: (res) => {
@@ -415,7 +457,7 @@ export class PortalStateService {
   }
 
   simulateContingency(): void {
-    if (!this.selectedTrip) return;
+    if (!this.selectedTrip || this.blockIfReadOnly()) return;
     this.busy = true;
     this.http
       .post<ContingencySimulation>(`/api/v1/trips/${this.selectedTrip.id}/contingency-simulations`, {
@@ -431,7 +473,7 @@ export class PortalStateService {
   }
 
   confirmContingency(option: ContingencyOption): void {
-    if (!this.selectedTrip || !this.simulation) return;
+    if (!this.selectedTrip || !this.simulation || this.blockIfReadOnly()) return;
     this.busy = true;
     this.http
       .post(`/api/v1/trips/${this.selectedTrip.id}/contingency-decisions`, {
@@ -522,7 +564,7 @@ export class PortalStateService {
   }
 
   sellTicket(): void {
-    if (!this.selectedTrip) return;
+    if (!this.selectedTrip || this.blockIfReadOnly()) return;
     this.busy = true;
     const headers = new HttpHeaders({ 'Idempotency-Key': this.saleForm.idempotencyKey });
     this.http
@@ -549,6 +591,7 @@ export class PortalStateService {
   }
 
   cancelSale(saleId: string): void {
+    if (this.blockIfReadOnly()) return;
     this.busy = true;
     this.http.post(`/api/v1/sales/${saleId}/cancel`, { reason: 'Anulación solicitada en ventanilla' }).subscribe({
       next: () => {
@@ -570,7 +613,7 @@ export class PortalStateService {
   }
 
   createParcel(): void {
-    if (!this.selectedTrip) return;
+    if (!this.selectedTrip || this.blockIfReadOnly()) return;
     this.busy = true;
     this.http.post('/api/v1/parcels', { ...this.parcelForm, tripId: this.selectedTrip.id }).subscribe({
       next: () => {
@@ -586,6 +629,11 @@ export class PortalStateService {
   }
 
   advanceParcel(id: string, targetStatus: string): void {
+    const parcel = this.parcels.find((x) => x.id === id);
+    if (parcel && this.isParcelTripReadOnly(parcel.tripId)) {
+      this.infoMessage = 'Encomienda de viaje histórico en solo lectura.';
+      return;
+    }
     this.busy = true;
     this.http.post(`/api/v1/parcels/${id}/status-transitions`, { targetStatus, notes: 'Actualizado en panel AndesRoute' }).subscribe({
       next: () => {
@@ -602,7 +650,7 @@ export class PortalStateService {
   }
 
   saveActualTimes(): void {
-    if (!this.selectedTrip) return;
+    if (!this.selectedTrip || this.blockIfReadOnly()) return;
     this.busy = true;
     this.http.put(`/api/v1/trips/${this.selectedTrip.id}/actual-times`, this.actualTimesForm).subscribe({
       next: () => {
@@ -801,8 +849,7 @@ export class PortalStateService {
       const obs = obsList.find((o) => o.segmentId === seg.id || o.checkpointName === seg.checkpointName) || null;
       const alerts = this.roadAlerts.filter(
         (a) =>
-          a.active &&
-          (!a.validUntilUtc || new Date(a.validUntilUtc).getTime() > nowMs) &&
+          (this.isTripReadOnly || (a.active && (!a.validUntilUtc || new Date(a.validUntilUtc).getTime() > nowMs))) &&
           (a.segmentId === seg.id || a.checkpointName === seg.checkpointName)
       );
       const senamhi = senList.find((s) => s.segmentId === seg.id || s.checkpointName === seg.checkpointName) || null;
