@@ -45,6 +45,9 @@ test('portal aplica diseño Stitch AndesRoute Central con etiquetas y 4 bloques 
   assert.match(html, /RECIBIDA/);
   assert.match(html, /EN_TRANSPORTE/);
   assert.match(html, /ENTREGADA/);
+  assert.match(html, /CANCELADA/);
+  assert.match(html, /Análisis Contrafactual de Despacho/);
+  assert.match(html, /Física de Descenso/);
   assert.match(html, /Idempotency-Key/);
 });
 

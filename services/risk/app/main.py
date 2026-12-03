@@ -67,6 +67,12 @@ class PredictionRequest(BaseModel):
     weatherSummary: WeatherSummary | None = None
 
 
+class BatchPredictionRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    items: list[PredictionRequest] = Field(min_length=1, max_length=24)
+
+
 class PredictionResponse(BaseModel):
     status: Literal["OK", "INFORMACION_INSUFICIENTE"]
     mode: Literal["DEMO", "REAL"]
@@ -80,6 +86,11 @@ class PredictionResponse(BaseModel):
     missingFeatures: list[str]
     latencyMs: float
     evaluatedAtUtc: datetime
+
+
+class BatchPredictionResponse(BaseModel):
+    items: list[PredictionResponse]
+    latencyMs: float
 
 
 class HealthResponse(BaseModel):
@@ -196,8 +207,7 @@ def _explain_top_factors(
     return [item[1] for item in scored[:3]]
 
 
-@app.post("/internal/v1/predictions", response_model=PredictionResponse)
-def predict_delay(payload: PredictionRequest) -> PredictionResponse:
+def _predict_single(payload: PredictionRequest) -> PredictionResponse:
     started = time.perf_counter()
     now_utc = datetime.now(timezone.utc)
 
@@ -264,4 +274,19 @@ def predict_delay(payload: PredictionRequest) -> PredictionResponse:
         missingFeatures=[],
         latencyMs=round((time.perf_counter() - started) * 1000.0, 2),
         evaluatedAtUtc=now_utc,
+    )
+
+
+@app.post("/internal/v1/predictions", response_model=PredictionResponse)
+def predict_delay(payload: PredictionRequest) -> PredictionResponse:
+    return _predict_single(payload)
+
+
+@app.post("/internal/v1/predictions/batch", response_model=BatchPredictionResponse)
+def predict_delay_batch(payload: BatchPredictionRequest) -> BatchPredictionResponse:
+    started = time.perf_counter()
+    results = [_predict_single(item) for item in payload.items]
+    return BatchPredictionResponse(
+        items=results,
+        latencyMs=round((time.perf_counter() - started) * 1000.0, 2),
     )

@@ -75,7 +75,7 @@
 
   <article class="bg-surface-container-lowest rounded-xl p-space-lg border border-outline-variant/40 shadow-sm">
     <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
-      <h2 class="text-base font-semibold text-primary">Historial y Seguimiento (RECIBIDA &rarr; EN_TRANSPORTE &rarr; ENTREGADA)</h2>
+      <h2 class="text-base font-semibold text-primary">Historial y Seguimiento (RECIBIDA &rarr; EN_TRANSPORTE &rarr; ENTREGADA / CANCELADA)</h2>
       <div class="flex gap-2">
         <input type="text" [(ngModel)]="state.parcelFilter" name="parcelFilter" placeholder="Buscar código ENC-..." class="h-9 px-3 rounded-lg bg-surface-container-low text-xs font-mono" />
         <button type="button" (click)="state.loadParcels()" class="px-3 h-9 rounded-lg bg-surface-container text-primary text-xs font-semibold">Buscar</button>
@@ -91,11 +91,13 @@
             <td class="p-2.5 font-mono font-bold text-primary">{{ p.trackingCode }}</td>
             <td class="p-2.5">{{ p.senderName }} &rarr; {{ p.recipientName }}</td>
             <td class="p-2.5 font-mono">{{ p.weightKg }} kg · S/ {{ p.amountPen | number:'1.2-2' }}</td>
-            <td class="p-2.5"><span class="px-2 py-0.5 rounded bg-emerald-100 text-emerald-900 text-[10px] font-bold">[{{ p.status }}]</span></td>
-            <td class="p-2.5 flex gap-1.5">
+            <td class="p-2.5"><span class="px-2 py-0.5 rounded text-[10px] font-bold" [ngClass]="p.status === 'CANCELADA' ? 'bg-rose-100 text-rose-900' : 'bg-emerald-100 text-emerald-900'">[{{ p.status }}]</span></td>
+            <td class="p-2.5 flex flex-wrap gap-1.5">
               <button *ngIf="p.status === 'RECIBIDA'" type="button" (click)="state.advanceParcel(p.id, 'EN_TRANSPORTE')" class="px-2.5 py-1 rounded bg-surface-container hover:bg-surface-container-high text-primary font-semibold">A EN_TRANSPORTE</button>
+              <button *ngIf="p.status === 'RECIBIDA'" type="button" (click)="state.advanceParcel(p.id, 'CANCELADA')" class="px-2.5 py-1 rounded bg-rose-100 hover:bg-rose-200 text-rose-900 font-semibold">Cancelar</button>
               <button *ngIf="p.status === 'EN_TRANSPORTE'" type="button" (click)="state.advanceParcel(p.id, 'ENTREGADA')" class="px-2.5 py-1 rounded bg-primary text-on-primary font-semibold">Marcar ENTREGADA</button>
               <span *ngIf="p.status === 'ENTREGADA'" class="text-secondary">Completada</span>
+              <span *ngIf="p.status === 'CANCELADA'" class="text-rose-800 font-semibold">Cancelada</span>
             </td>
           </tr>
         </tbody>

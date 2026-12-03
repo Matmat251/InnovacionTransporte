@@ -206,6 +206,68 @@ public class ContingenciesController {
                 : "Permite mantener el bus original absorbiendo el tiempo de preparación de " + turnaround + " min.");
         options.add(reschedOpt);
 
+        // Opciones de rescate transaccional multi-viaje (CANCELAR_Y_REUBICAR) en rutas abiertas
+        List<Map<String, Object>> relocationCandidates = jdbc.queryForList(
+                """
+                SELECT t.id, t.route_id, r.code AS route_code, r.name AS route_name, b.plate AS bus_plate,
+                       b.enabled_seats, b.cargo_capacity_kg, t.scheduled_departure_utc
+                FROM trips t
+                JOIN routes r ON r.id = t.route_id
+                JOIN buses b ON b.id = t.bus_id
+                WHERE t.id <> ?
+                  AND t.origin_terminal_code = ?
+                  AND t.destination_terminal_code = ?
+                  AND t.status IN ('PROGRAMADO', 'REPROGRAMADO')
+                  AND t.scheduled_departure_utc >= ?
+                ORDER BY t.scheduled_departure_utc ASC
+                """,
+                affectedTripId, affectedOrigin, affectedDest, JdbcHelper.ts(affectedDepUtc.minus(6, ChronoUnit.HOURS))
+        );
+        for (Map<String, Object> cand : relocationCandidates) {
+            UUID candId = JdbcHelper.uuid(cand.get("id"));
+            UUID candRouteId = JdbcHelper.uuid(cand.get("route_id"));
+            if (!ops.findActiveClosureDescriptions(candRouteId, candRouteId).isEmpty()) {
+                continue;
+            }
+            int candEnabledSeats = ((Number) cand.get("enabled_seats")).intValue();
+            int candFreeSeats = candEnabledSeats - ops.countActiveTickets(candId);
+            BigDecimal candFreeCargo = JdbcHelper.decimal(cand.get("cargo_capacity_kg"))
+                    .subtract(ops.sumTripParcelWeight(candId));
+            if (candFreeSeats >= soldTickets && candFreeCargo.compareTo(parcelWeightKg) >= 0) {
+                String candRouteCode = String.valueOf(cand.get("route_code"));
+                String candPlate = String.valueOf(cand.get("bus_plate"));
+                Instant candDepUtc = JdbcHelper.instant(cand.get("scheduled_departure_utc"));
+                Map<String, Object> rescueOpt = new LinkedHashMap<>();
+                rescueOpt.put("optionCode", "REUBICAR_" + candRouteCode + "_" + candId.toString().substring(0, 6).toUpperCase());
+                rescueOpt.put("actionType", "CANCELAR_Y_REUBICAR");
+                rescueOpt.put("relocatedTripId", candId);
+                rescueOpt.put("suggestedDepartureUtc", candDepUtc.toString());
+                rescueOpt.put("label", "Cancelar viaje y reubicar carga/pasajes en " + candRouteCode + " (Bus " + candPlate + ")");
+                rescueOpt.put("viable", true);
+                rescueOpt.put("confirmable", true);
+                rescueOpt.put("statusLabel", hasClosure ? "Rescate ante cierre vial" : "Reubicación disponible");
+                rescueOpt.put("reassignedTickets", soldTickets);
+                rescueOpt.put("reassignedParcels", parcelCount);
+                rescueOpt.put("totalParcelWeightKg", parcelWeightKg);
+                rescueOpt.put("reason", "Corredor " + candRouteCode + " sin cierre vial: " + candFreeSeats + " asientos libres (>= "
+                        + soldTickets + ") y " + candFreeCargo + " kg disponibles en bodega (>= " + parcelWeightKg + " kg).");
+                options.add(rescueOpt);
+            }
+        }
+
+        String affectedStatus = String.valueOf(affectedTrip.get("status"));
+        if ("PROGRAMADO".equals(affectedStatus) || "REPROGRAMADO".equals(affectedStatus)) {
+            Map<String, Object> cancelOpt = new LinkedHashMap<>();
+            cancelOpt.put("optionCode", "CANCELAR_VIAJE");
+            cancelOpt.put("actionType", "CANCELAR_VIAJE");
+            cancelOpt.put("label", "Cancelar viaje formalmente (anula boletos vigentes y libera bus)");
+            cancelOpt.put("viable", true);
+            cancelOpt.put("confirmable", true);
+            cancelOpt.put("statusLabel", hasClosure ? "Cancelación habilitada (cierre vial)" : "Cancelación formal");
+            cancelOpt.put("reason", "Marca el viaje como CANCELADO, anula ventas/boletos y encomiendas en recepción y libera el bus si no tiene otros servicios.");
+            options.add(cancelOpt);
+        }
+
         UUID simulationId = UUID.randomUUID();
         String optionsJson;
         try {
@@ -269,7 +331,7 @@ public class ContingenciesController {
         UUID targetTripId = JdbcHelper.uuid(sim.get("affected_trip_id"));
 
         List<Map<String, Object>> lockedTrips = jdbc.queryForList(
-                "SELECT id, route_id, bus_id, origin_terminal_code, scheduled_departure_utc, scheduled_arrival_utc, version FROM trips WHERE id = ? FOR UPDATE",
+                "SELECT id, route_id, bus_id, origin_terminal_code, destination_terminal_code, scheduled_departure_utc, scheduled_arrival_utc, status, version FROM trips WHERE id = ? FOR UPDATE",
                 targetTripId
         );
         if (lockedTrips.isEmpty()) {
@@ -284,10 +346,11 @@ public class ContingenciesController {
             );
         }
 
+        boolean isCancellationAction = "CANCELAR_VIAJE".equals(body.actionType()) || "CANCELAR_Y_REUBICAR".equals(body.actionType());
         UUID initialRouteId = JdbcHelper.uuid(ops.requireTrip(id).get("route_id"));
         UUID targetRouteId = JdbcHelper.uuid(targetTrip.get("route_id"));
         List<String> closedAlerts = ops.findActiveClosureDescriptions(initialRouteId, targetRouteId);
-        if (!closedAlerts.isEmpty()) {
+        if (!closedAlerts.isEmpty() && !isCancellationAction) {
             throw new IllegalStateException("No se puede confirmar sobre una ruta con cierre vial vigente: " + String.join("; ", closedAlerts));
         }
 
@@ -296,11 +359,17 @@ public class ContingenciesController {
         Instant depUtc = JdbcHelper.instant(targetTrip.get("scheduled_departure_utc"));
         Instant arrUtc = JdbcHelper.instant(targetTrip.get("scheduled_arrival_utc"));
         String originTerm = String.valueOf(targetTrip.get("origin_terminal_code"));
+        String destTerm = String.valueOf(targetTrip.get("destination_terminal_code"));
 
         int soldTickets = ops.countActiveTickets(targetTripId);
         int parcelCount = ops.countTripParcels(targetTripId);
         BigDecimal parcelWeightKg = ops.sumTripParcelWeight(targetTripId);
         Instant newDeparture = null;
+        String finalTripStatus = String.valueOf(targetTrip.get("status"));
+        String actor = auth != null ? auth.getName() : "sistema";
+        String rationale = body.rationale() != null && !body.rationale().isBlank()
+                ? body.rationale().trim()
+                : "Decisión confirmada por operador";
 
         if ("ASIGNAR_BUS_RESERVA".equals(body.actionType())) {
             if (body.reserveBusId() == null) {
@@ -341,17 +410,7 @@ public class ContingenciesController {
             jdbc.update("UPDATE trips SET bus_id = ?, version = version + 1 WHERE id = ?", assignedBusId, targetTripId);
             jdbc.update("UPDATE buses SET status = 'EN_SERVICIO' WHERE id = ?", assignedBusId);
             syncTripSeatMap(targetTripId, seatCapacity, enabledSeats);
-
-            if (!previousBusId.equals(assignedBusId)) {
-                Integer remainingTrips = jdbc.queryForObject(
-                        "SELECT COUNT(*) FROM trips WHERE bus_id = ? AND status IN ('PROGRAMADO', 'EN_CURSO', 'REPROGRAMADO')",
-                        Integer.class,
-                        previousBusId
-                );
-                if (remainingTrips == null || remainingTrips == 0) {
-                    jdbc.update("UPDATE buses SET status = 'DISPONIBLE' WHERE id = ? AND status = 'EN_SERVICIO'", previousBusId);
-                }
-            }
+            releaseBusIfIdle(previousBusId, assignedBusId);
         } else if ("REPROGRAMAR".equals(body.actionType())) {
             newDeparture = body.newDepartureUtc() != null && !body.newDepartureUtc().isBlank()
                     ? Instant.parse(body.newDepartureUtc())
@@ -362,40 +421,209 @@ public class ContingenciesController {
                     "UPDATE trips SET scheduled_departure_utc = ?, scheduled_arrival_utc = ?, status = 'REPROGRAMADO', version = version + 1 WHERE id = ?",
                     JdbcHelper.ts(newDeparture), JdbcHelper.ts(newArrival), targetTripId
             );
+            finalTripStatus = "REPROGRAMADO";
+        } else if ("CANCELAR_VIAJE".equals(body.actionType())) {
+            cancelTripAndReleaseInventory(targetTripId, previousBusId, actor, rationale);
+            soldTickets = 0;
+            parcelCount = 0;
+            finalTripStatus = "CANCELADO";
+        } else if ("CANCELAR_Y_REUBICAR".equals(body.actionType())) {
+            RelocationOutcome outcome = relocateTripPayloadAndCancelSource(
+                    targetTripId, previousBusId, originTerm, destTerm,
+                    body.relocatedTripId(), parcelWeightKg, actor, rationale
+            );
+            assignedBusId = outcome.destBusId();
+            newDeparture = outcome.destDepartureUtc();
+            soldTickets = outcome.movedTickets();
+            parcelCount = outcome.movedParcels();
+            finalTripStatus = "CANCELADO";
         } else {
             jdbc.update("UPDATE trips SET version = version + 1 WHERE id = ?", targetTripId);
         }
 
         UUID decisionId = UUID.randomUUID();
-        String actor = auth != null ? auth.getName() : "sistema";
-        String rationale = body.rationale() != null && !body.rationale().isBlank()
-                ? body.rationale().trim()
-                : "Decisión confirmada por operador";
+        UUID relocatedTripId = "CANCELAR_Y_REUBICAR".equals(body.actionType()) ? body.relocatedTripId() : null;
 
         jdbc.update(
                 """
                 INSERT INTO contingency_decisions
                 (id, simulation_id, initial_trip_id, affected_trip_id, action_type, previous_bus_id, assigned_bus_id,
-                 new_departure_utc, reassigned_tickets, reassigned_parcels, rationale, decided_by)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                 relocated_trip_id, new_departure_utc, reassigned_tickets, reassigned_parcels, rationale, decided_by)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 decisionId, body.simulationId(), id, targetTripId, body.actionType(),
-                previousBusId, assignedBusId, JdbcHelper.ts(newDeparture),
+                previousBusId, assignedBusId, relocatedTripId, JdbcHelper.ts(newDeparture),
                 soldTickets, parcelCount, rationale, actor
         );
         audit.record(auth, "contingencies", "CONFIRM_DECISION", "TRIP", targetTripId.toString(),
                 "Contingencia " + body.actionType() + " aplicada; boletos=" + soldTickets + " encomiendas=" + parcelCount);
 
-        return Map.ofEntries(
-                Map.entry("decisionId", decisionId),
-                Map.entry("affectedTripId", targetTripId),
-                Map.entry("actionType", body.actionType()),
-                Map.entry("assignedBusId", assignedBusId),
-                Map.entry("newDepartureUtc", newDeparture != null ? newDeparture.toString() : depUtc.toString()),
-                Map.entry("reassignedTickets", soldTickets),
-                Map.entry("reassignedParcels", parcelCount),
-                Map.entry("newTripVersion", currentVersion + 1)
+        Map<String, Object> response = new LinkedHashMap<>();
+        response.put("decisionId", decisionId);
+        response.put("affectedTripId", targetTripId);
+        response.put("tripStatus", finalTripStatus);
+        response.put("actionType", body.actionType());
+        response.put("assignedBusId", assignedBusId);
+        response.put("relocatedTripId", relocatedTripId);
+        response.put("newDepartureUtc", newDeparture != null ? newDeparture.toString() : depUtc.toString());
+        response.put("reassignedTickets", soldTickets);
+        response.put("reassignedParcels", parcelCount);
+        response.put("newTripVersion", currentVersion + 1);
+        return response;
+    }
+
+    private void cancelTripAndReleaseInventory(UUID tripId, UUID previousBusId, String actor, String rationale) {
+        jdbc.update(
+                "UPDATE trips SET status = 'CANCELADO', incident_notes = ?, version = version + 1 WHERE id = ?",
+                TripOperationsSupport.truncateText(rationale, 495), tripId
         );
+        jdbc.update(
+                "UPDATE sales SET status = 'ANULADA', cancelled_by = ?, cancel_reason = ?, cancelled_at = CURRENT_TIMESTAMP WHERE trip_id = ? AND status = 'VIGENTE'",
+                actor, TripOperationsSupport.truncateText(rationale, 295), tripId
+        );
+        jdbc.update(
+                "UPDATE tickets SET status = 'ANULADO', active_seat_lock = NULL WHERE trip_id = ? AND status = 'EMITIDO'",
+                tripId
+        );
+        jdbc.update(
+                "UPDATE trip_seats SET status = 'DISPONIBLE', active_ticket_id = NULL WHERE trip_id = ? AND status = 'VENDIDO'",
+                tripId
+        );
+        List<Map<String, Object>> openParcels = jdbc.queryForList(
+                "SELECT id FROM parcels WHERE trip_id = ? AND status = 'RECIBIDA' FOR UPDATE",
+                tripId
+        );
+        for (Map<String, Object> p : openParcels) {
+            UUID parcelId = JdbcHelper.uuid(p.get("id"));
+            jdbc.update("UPDATE parcels SET status = 'CANCELADA', updated_at = CURRENT_TIMESTAMP WHERE id = ?", parcelId);
+            jdbc.update(
+                    "INSERT INTO parcel_status_history (id, parcel_id, from_status, to_status, actor_username, notes) VALUES (?, ?, 'RECIBIDA', 'CANCELADA', ?, ?)",
+                    UUID.randomUUID(), parcelId, actor, TripOperationsSupport.truncateText("Viaje cancelado: " + rationale, 295)
+            );
+        }
+        releaseBusIfIdle(previousBusId, null);
+    }
+
+    private RelocationOutcome relocateTripPayloadAndCancelSource(
+            UUID sourceTripId,
+            UUID sourceBusId,
+            String originTerm,
+            String destTerm,
+            UUID destTripId,
+            BigDecimal sourceParcelWeightKg,
+            String actor,
+            String rationale
+    ) {
+        if (destTripId == null || destTripId.equals(sourceTripId)) {
+            throw new IllegalArgumentException("relocatedTripId válido es obligatorio para CANCELAR_Y_REUBICAR.");
+        }
+        List<Map<String, Object>> destRows = jdbc.queryForList(
+                """
+                SELECT t.id, t.route_id, r.code AS route_code, t.bus_id, b.cargo_capacity_kg,
+                       t.origin_terminal_code, t.destination_terminal_code, t.scheduled_departure_utc, t.status
+                FROM trips t
+                JOIN routes r ON r.id = t.route_id
+                JOIN buses b ON b.id = t.bus_id
+                WHERE t.id = ? FOR UPDATE
+                """,
+                destTripId
+        );
+        if (destRows.isEmpty()) {
+            throw new NoSuchElementException("Viaje destino de reubicación no encontrado.");
+        }
+        Map<String, Object> dest = destRows.get(0);
+        String destStatus = String.valueOf(dest.get("status"));
+        if (!"PROGRAMADO".equals(destStatus) && !"REPROGRAMADO".equals(destStatus)) {
+            throw new IllegalStateException("El viaje destino ya no está activo para recibir reubicaciones.");
+        }
+        if (!originTerm.equals(dest.get("origin_terminal_code")) || !destTerm.equals(dest.get("destination_terminal_code"))) {
+            throw new IllegalStateException("El viaje destino no coincide en origen/destino (" + originTerm + " -> " + destTerm + ").");
+        }
+        UUID destRouteId = JdbcHelper.uuid(dest.get("route_id"));
+        if (!ops.findActiveClosureDescriptions(destRouteId, destRouteId).isEmpty()) {
+            throw new IllegalStateException("El corredor del viaje destino también presenta un cierre vial activo.");
+        }
+
+        List<Map<String, Object>> activeTickets = jdbc.queryForList(
+                "SELECT id, sale_id, seat_number FROM tickets WHERE trip_id = ? AND status = 'EMITIDO' ORDER BY seat_number ASC FOR UPDATE",
+                sourceTripId
+        );
+        List<Map<String, Object>> freeDestSeats = jdbc.queryForList(
+                "SELECT seat_number FROM trip_seats WHERE trip_id = ? AND enabled = TRUE AND status = 'DISPONIBLE' ORDER BY seat_number ASC FOR UPDATE",
+                destTripId
+        );
+        if (freeDestSeats.size() < activeTickets.size()) {
+            throw new IllegalStateException("Asientos insuficientes en viaje destino (" + freeDestSeats.size() + " < " + activeTickets.size() + ").");
+        }
+        BigDecimal destFreeCargo = JdbcHelper.decimal(dest.get("cargo_capacity_kg")).subtract(ops.sumTripParcelWeight(destTripId));
+        if (destFreeCargo.compareTo(sourceParcelWeightKg) < 0) {
+            throw new IllegalStateException("Bodega insuficiente en viaje destino (" + destFreeCargo + " kg < " + sourceParcelWeightKg + " kg).");
+        }
+
+        List<Integer> availableSeatPool = new ArrayList<>();
+        for (Map<String, Object> s : freeDestSeats) {
+            availableSeatPool.add(((Number) s.get("seat_number")).intValue());
+        }
+        for (Map<String, Object> tk : activeTickets) {
+            UUID ticketId = JdbcHelper.uuid(tk.get("id"));
+            UUID saleId = JdbcHelper.uuid(tk.get("sale_id"));
+            int origSeat = ((Number) tk.get("seat_number")).intValue();
+            int targetSeat = availableSeatPool.contains(origSeat) ? origSeat : availableSeatPool.get(0);
+            availableSeatPool.remove(Integer.valueOf(targetSeat));
+
+            jdbc.update("UPDATE trip_seats SET status = 'DISPONIBLE', active_ticket_id = NULL WHERE trip_id = ? AND seat_number = ?", sourceTripId, origSeat);
+            jdbc.update("UPDATE sales SET trip_id = ?, seat_number = ? WHERE id = ?", destTripId, targetSeat, saleId);
+            jdbc.update("UPDATE tickets SET trip_id = ?, seat_number = ?, active_seat_lock = ? WHERE id = ?",
+                    destTripId, targetSeat, destTripId + ":" + targetSeat, ticketId);
+            jdbc.update("UPDATE trip_seats SET status = 'VENDIDO', active_ticket_id = ? WHERE trip_id = ? AND seat_number = ?",
+                    ticketId, destTripId, targetSeat);
+        }
+
+        String destRouteCode = String.valueOf(dest.get("route_code"));
+        List<Map<String, Object>> activeParcels = jdbc.queryForList(
+                "SELECT id, status FROM parcels WHERE trip_id = ? AND status IN ('RECIBIDA', 'EN_TRANSPORTE') FOR UPDATE",
+                sourceTripId
+        );
+        for (Map<String, Object> p : activeParcels) {
+            UUID parcelId = JdbcHelper.uuid(p.get("id"));
+            String pStatus = String.valueOf(p.get("status"));
+            jdbc.update("UPDATE parcels SET trip_id = ?, route_id = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
+                    destTripId, destRouteId, parcelId);
+            jdbc.update(
+                    "INSERT INTO parcel_status_history (id, parcel_id, from_status, to_status, actor_username, notes) VALUES (?, ?, ?, ?, ?, ?)",
+                    UUID.randomUUID(), parcelId, pStatus, pStatus, actor,
+                    TripOperationsSupport.truncateText("Reubicada por contingencia a " + destRouteCode, 295)
+            );
+        }
+
+        jdbc.update("UPDATE trips SET status = 'CANCELADO', incident_notes = ?, version = version + 1 WHERE id = ?",
+                TripOperationsSupport.truncateText("Cancelado con rescate a " + destRouteCode + ": " + rationale, 495), sourceTripId);
+        jdbc.update("UPDATE trips SET version = version + 1 WHERE id = ?", destTripId);
+        releaseBusIfIdle(sourceBusId, null);
+
+        return new RelocationOutcome(
+                JdbcHelper.uuid(dest.get("bus_id")),
+                JdbcHelper.instant(dest.get("scheduled_departure_utc")),
+                activeTickets.size(),
+                activeParcels.size()
+        );
+    }
+
+    private void releaseBusIfIdle(UUID previousBusId, UUID excludedBusId) {
+        if (previousBusId == null || previousBusId.equals(excludedBusId)) {
+            return;
+        }
+        Integer remainingTrips = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM trips WHERE bus_id = ? AND status IN ('PROGRAMADO', 'EN_CURSO', 'REPROGRAMADO')",
+                Integer.class,
+                previousBusId
+        );
+        if (remainingTrips == null || remainingTrips == 0) {
+            jdbc.update("UPDATE buses SET status = 'DISPONIBLE' WHERE id = ? AND status = 'EN_SERVICIO'", previousBusId);
+        }
+    }
+
+    private record RelocationOutcome(UUID destBusId, Instant destDepartureUtc, int movedTickets, int movedParcels) {
     }
 
     private void syncTripSeatMap(UUID tripId, int seatCapacity, int enabledSeats) {
@@ -432,8 +660,9 @@ public class ContingenciesController {
     public record DecisionRequest(
             @NotNull UUID simulationId,
             int expectedTripVersion,
-            @Pattern(regexp = "MANTENER_PLAN|ASIGNAR_BUS_RESERVA|REPROGRAMAR") String actionType,
+            @Pattern(regexp = "MANTENER_PLAN|ASIGNAR_BUS_RESERVA|REPROGRAMAR|CANCELAR_VIAJE|CANCELAR_Y_REUBICAR") String actionType,
             UUID reserveBusId,
+            UUID relocatedTripId,
             String newDepartureUtc,
             String rationale
     ) {

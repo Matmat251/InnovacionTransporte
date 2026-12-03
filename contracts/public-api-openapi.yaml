@@ -382,7 +382,7 @@ paths:
   /parcels/{id}/status-transitions:
     post:
       tags: [Encomiendas]
-      summary: Ejecutar transición válida RECIBIDA -> EN_TRANSPORTE -> ENTREGADA
+      summary: Ejecutar transición válida RECIBIDA -> EN_TRANSPORTE -> ENTREGADA o RECIBIDA -> CANCELADA
       parameters:
         - $ref: "#/components/parameters/ResourceId"
       requestBody:
@@ -494,6 +494,26 @@ paths:
         "200":
           description: Evaluación registrada o degradación ante indisponibilidad
 
+  /trips/{id}/what-if-dispatch:
+    post:
+      tags: [Riesgo y Contingencias]
+      summary: Simular contrafactualmente ventanas horarias (-2h a +3h) y rutas alternas para minimizar riesgo calibrado
+      parameters:
+        - $ref: "#/components/parameters/ResourceId"
+      responses:
+        "200":
+          description: Escenarios evaluados y ventana recomendada con menor riesgo sin cierres viales
+
+  /trips/{id}/descent-stress:
+    get:
+      tags: [Riesgo y Contingencias]
+      summary: Calcular masa bruta real del bus y estrés térmico/cinemático de frenado en descenso por tramo orográfico
+      parameters:
+        - $ref: "#/components/parameters/ResourceId"
+      responses:
+        "200":
+          description: Índice físico de estrés por tramo, energía potencial (MJ), velocidad tope y nivel de retardador
+
   /trips/{id}/contingency-simulations:
     post:
       tags: [Riesgo y Contingencias]
@@ -531,8 +551,10 @@ paths:
               properties:
                 simulationId: { type: string, format: uuid }
                 expectedTripVersion: { type: integer }
-                actionType: { type: string, enum: [MANTENER_PLAN, ASIGNAR_BUS_RESERVA, REPROGRAMAR] }
+                actionType: { type: string, enum: [MANTENER_PLAN, ASIGNAR_BUS_RESERVA, REPROGRAMAR, CANCELAR_VIAJE, CANCELAR_Y_REUBICAR] }
                 reserveBusId: { type: string, format: uuid }
+                relocatedTripId: { type: string, format: uuid }
+                newDepartureUtc: { type: string, format: date-time }
                 rationale: { type: string }
       responses:
         "200":
@@ -615,7 +637,7 @@ components:
       enum: [ADMIN, OPERADOR]
     ParcelStatus:
       type: string
-      enum: [RECIBIDA, EN_TRANSPORTE, ENTREGADA]
+      enum: [RECIBIDA, EN_TRANSPORTE, ENTREGADA, CANCELADA]
     DataFreshnessStatus:
       type: string
       enum: [VIGENTE, POR_VERIFICAR, INFORMACION_INSUFICIENTE, DEMO]

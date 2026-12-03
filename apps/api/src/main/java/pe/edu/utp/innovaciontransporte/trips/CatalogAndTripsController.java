@@ -259,8 +259,8 @@ public class CatalogAndTripsController {
                        t.actual_departure_utc, t.actual_arrival_utc,
                        t.turnaround_minutes, t.base_fare_pen, t.status, t.incident_notes, t.previous_trip_id, t.version,
                        (SELECT COUNT(*) FROM tickets tk WHERE tk.trip_id = t.id AND tk.status = 'EMITIDO') AS sold_tickets,
-                       (SELECT COUNT(*) FROM parcels p WHERE p.trip_id = t.id) AS parcel_count,
-                       (SELECT COALESCE(SUM(p.weight_kg), 0) FROM parcels p WHERE p.trip_id = t.id) AS parcel_weight_kg
+                       (SELECT COUNT(*) FROM parcels p WHERE p.trip_id = t.id AND p.status <> 'CANCELADA') AS parcel_count,
+                       (SELECT COALESCE(SUM(p.weight_kg), 0) FROM parcels p WHERE p.trip_id = t.id AND p.status <> 'CANCELADA') AS parcel_weight_kg
                 FROM trips t
                 JOIN routes r ON r.id = t.route_id
                 JOIN buses b ON b.id = t.bus_id

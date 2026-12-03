@@ -7,6 +7,7 @@ import {
   ContingencyOption,
   ContingencySimulation,
   CopilotAdvisoryPayload,
+  DescentStressResult,
   ModelMetricEntry,
   ObservabilityReport,
   OfficialSyncPayload,
@@ -27,6 +28,7 @@ import {
   TripSeatItem,
   UserSummary,
   WeatherPayload,
+  WhatIfDispatchResult,
 } from './models';
 
 @Injectable({ providedIn: 'root' })
@@ -54,6 +56,8 @@ export class PortalStateService {
   availableSegments: RouteSegment[] = [];
   latestRisk: RiskAssessmentItem | null = null;
   simulation: ContingencySimulation | null = null;
+  whatIfResult: WhatIfDispatchResult | null = null;
+  descentStress: DescentStressResult | null = null;
   officialSync: OfficialSyncPayload | null = null;
   copilotAdvisory: CopilotAdvisoryPayload | null = null;
   selectedSegmentId: string | null = null;
@@ -243,6 +247,7 @@ export class PortalStateService {
   selectTrip(trip: TripItem): void {
     this.selectedTrip = trip;
     this.simulation = null;
+    this.whatIfResult = null;
     this.officialSync = null;
     this.copilotAdvisory = null;
     this.selectedSegmentId = null;
@@ -255,6 +260,7 @@ export class PortalStateService {
     this.loadWeather(trip.id);
     this.loadRoadAlerts(trip.routeId);
     this.loadRisk(trip.id);
+    this.loadDescentStress(trip.id);
     this.loadSeats(trip.id);
   }
 
@@ -284,6 +290,7 @@ export class PortalStateService {
         this.weatherData = d;
         this.busy = false;
         this.infoMessage = 'Pronóstico actualizado con marcas de fuente y vigencia.';
+        this.loadDescentStress(this.selectedTrip!.id);
       },
       error: (err) => this.handleError(err, 'No se pudo consultar el pronóstico.'),
     });
@@ -359,6 +366,27 @@ export class PortalStateService {
     window.print();
   }
 
+  loadDescentStress(tripId: string): void {
+    this.http.get<DescentStressResult>(`/api/v1/trips/${tripId}/descent-stress`).subscribe({
+      next: (res) => (this.descentStress = res),
+    });
+  }
+
+  runWhatIfDispatch(): void {
+    if (!this.selectedTrip) return;
+    this.busy = true;
+    this.http.post<WhatIfDispatchResult>(`/api/v1/trips/${this.selectedTrip.id}/what-if-dispatch`, {}).subscribe({
+      next: (res) => {
+        this.whatIfResult = res;
+        this.busy = false;
+        this.infoMessage = res.recommendedScenario
+          ? `Ventana recomendada: ${res.recommendedScenario.routeCode} (${res.recommendedScenario.offsetMinutes >= 0 ? '+' : ''}${res.recommendedScenario.offsetMinutes} min, reducción ${res.riskReductionPct} pp).`
+          : 'Escenarios contrafactuales evaluados.';
+      },
+      error: (err) => this.handleError(err, 'No se pudo ejecutar el análisis contrafactual.'),
+    });
+  }
+
   simulateContingency(): void {
     if (!this.selectedTrip) return;
     this.busy = true;
@@ -384,6 +412,7 @@ export class PortalStateService {
         expectedTripVersion: this.simulation.affectedTripVersion,
         actionType: option.actionType,
         reserveBusId: option.reserveBusId || null,
+        relocatedTripId: option.relocatedTripId || null,
         newDepartureUtc: option.suggestedDepartureUtc || null,
         rationale: this.copilotAdvisory?.justificacionAuditoria || 'Confirmación operativa desde panel AndesRoute Central',
       })
@@ -393,6 +422,11 @@ export class PortalStateService {
           this.infoMessage = 'Decisión de contingencia aplicada y auditada en transacción única.';
           this.simulation = null;
           this.loadTrips();
+          this.loadParcels();
+          if (this.selectedTrip) {
+            this.loadSeats(this.selectedTrip.id);
+            this.loadDescentStress(this.selectedTrip.id);
+          }
         },
         error: (err) => this.handleError(err, 'Conflicto al confirmar contingencia; actualiza la evaluación.'),
       });
@@ -531,6 +565,10 @@ export class PortalStateService {
         this.busy = false;
         this.infoMessage = 'Estado de encomienda actualizado a ' + targetStatus;
         this.loadParcels();
+        this.loadTrips();
+        if (this.selectedTrip) {
+          this.loadDescentStress(this.selectedTrip.id);
+        }
       },
       error: (err) => this.handleError(err, 'Transición de encomienda rechazada.'),
     });
@@ -807,10 +845,10 @@ export class PortalStateService {
   }
 
   badgeClass(status: string): string {
-    if (status === 'VIGENTE' || status === 'OK' || status === 'REAL' || status === 'CONECTADO') {
+    if (status === 'VIGENTE' || status === 'OK' || status === 'REAL' || status === 'CONECTADO' || status === 'SEGURO' || status === 'ASCENSO') {
       return 'bg-emerald-100 text-emerald-900';
     }
-    if (status === 'POR_VERIFICAR' || status === 'PROTEGIDO_WAF_202') {
+    if (status === 'POR_VERIFICAR' || status === 'PROTEGIDO_WAF_202' || status === 'PRECAUCION') {
       return 'bg-amber-100 text-amber-900';
     }
     return 'bg-rose-100 text-rose-900';
