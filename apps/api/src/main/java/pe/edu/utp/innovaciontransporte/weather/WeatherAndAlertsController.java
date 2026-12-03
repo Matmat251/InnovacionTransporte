@@ -192,7 +192,7 @@ public class WeatherAndAlertsController {
                 FROM road_alerts ra
                 JOIN route_segments rs ON rs.id = ra.segment_id
                 JOIN routes r ON r.id = rs.route_id
-                WHERE (? = '' OR CAST(rs.route_id AS VARCHAR) = ?)
+                WHERE ra.active = TRUE AND (? = '' OR CAST(rs.route_id AS VARCHAR) = ?)
                 ORDER BY ra.checked_at_utc DESC
                 """,
                 (rs, i) -> Map.ofEntries(
@@ -228,22 +228,35 @@ public class WeatherAndAlertsController {
         UUID id = UUID.randomUUID();
         Instant validUntil = Instant.parse(body.validUntilUtc());
         String actor = auth != null ? auth.getName() : "sistema";
+        int clearedPreviousAlerts = 0;
+        if ("DESPEJADO".equals(body.status())) {
+            clearedPreviousAlerts = jdbc.update(
+                    "UPDATE road_alerts SET active = FALSE WHERE segment_id = ? AND active = TRUE",
+                    body.segmentId()
+            );
+        }
+        String normalizedDesc = (body.description() == null || body.description().isBlank())
+                ? ("DESPEJADO".equals(body.status()) ? "Tramo reportado despejado por operador" : "Registro manual de alerta vial")
+                : body.description().trim();
+
         jdbc.update(
                 """
                 INSERT INTO road_alerts (id, segment_id, source_name, reference_url, status, origin_type, description, valid_until_utc, active, created_by)
                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, TRUE, ?)
                 """,
                 id, body.segmentId(), body.sourceName().trim(), body.referenceUrl(),
-                body.status(), body.originType(), body.description(), JdbcHelper.ts(validUntil), actor
+                body.status(), body.originType(), normalizedDesc, JdbcHelper.ts(validUntil), actor
         );
         audit.record(auth, "weather", "CREATE_ROAD_ALERT", "ROAD_ALERT", id.toString(),
-                "Alerta vial " + body.status() + " (" + body.originType() + ") fuente " + body.sourceName());
+                "Alerta vial " + body.status() + " (" + body.originType() + ") fuente " + body.sourceName()
+                        + (clearedPreviousAlerts > 0 ? " · cerradas_previas=" + clearedPreviousAlerts : ""));
         return Map.of(
                 "id", id,
                 "segmentId", body.segmentId(),
                 "sourceName", body.sourceName().trim(),
                 "status", body.status(),
                 "originType", body.originType(),
+                "clearedPreviousAlerts", clearedPreviousAlerts,
                 "validUntilUtc", validUntil.toString()
         );
     }

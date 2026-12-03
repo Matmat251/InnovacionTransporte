@@ -489,6 +489,20 @@ class OperationalFlowsIntegrationTest {
         assertThat(objectMapper.readTree(cancelTripRes.body()).path("tripStatus").asText()).isEqualTo("CANCELADO");
         assertThat(objectMapper.readTree(admin.get("/api/v1/tickets/" + trmTicketId).body()).path("status").asText()).isEqualTo("ANULADO");
 
+        // Marcar tramo DESPEJADO debe desactivar automáticamente alertas previas activas del tramo
+        HttpResponse<String> clearAlertRes = admin.post("/api/v1/road-alerts",
+                Map.of("segmentId", trmSegmentId, "sourceName", "OPERADOR_MANUAL", "status", "DESPEJADO",
+                        "originType", "OFICIAL_MANUAL",
+                        "validUntilUtc", Instant.now().plus(6, ChronoUnit.HOURS).toString()), null);
+        assertThat(clearAlertRes.statusCode()).isEqualTo(201);
+        assertThat(objectMapper.readTree(clearAlertRes.body()).path("clearedPreviousAlerts").asInt()).isGreaterThanOrEqualTo(1);
+        JsonNode activeAlertsAfterClear = objectMapper.readTree(admin.get("/api/v1/road-alerts").body()).path("items");
+        for (JsonNode a : activeAlertsAfterClear) {
+            if (trmSegmentId.equals(a.path("segmentId").asText())) {
+                assertThat(a.path("status").asText()).isNotEqualTo("CERRADO");
+            }
+        }
+
         // 5. Rescate transaccional multi-viaje (CANCELAR_Y_REUBICAR) de HYO-LIM-01 hacia HYO-LIM-ALT-01
         HttpResponse<String> busSrcRes = admin.post("/api/v1/buses",
                 Map.of("plate", "RES-911", "model", "Scania K400", "seatCapacity", 36, "cargoCapacityKg", 1100,
