@@ -94,9 +94,9 @@ public class WeatherAndAlertsController {
         Map<String, Object> trip = ops.requireTripMutable(id);
         Instant depUtc = JdbcHelper.instant(trip.get("scheduled_departure_utc"));
         Instant now = Instant.now();
-        if (depUtc.isBefore(now.minus(6, ChronoUnit.HOURS)) || depUtc.isAfter(now.plus(72, ChronoUnit.HOURS))) {
+        if (depUtc.isBefore(now.minus(6, ChronoUnit.HOURS))) {
             throw new IllegalStateException(
-                    "El pronóstico Open-Meteo solo aplica para salidas dentro de [-6h, +72h] respecto a la hora actual."
+                    "No es viable recalcular pronóstico sobre una salida ya transcurrida (anterior a -6h)."
             );
         }
         if (!force) {
@@ -119,7 +119,8 @@ public class WeatherAndAlertsController {
         );
 
         Instant expires = now.plus(cacheTtlMinutes, ChronoUnit.MINUTES);
-        boolean anyMissing = false;
+        boolean outOfHorizon = depUtc.isAfter(now.plus(16, ChronoUnit.DAYS));
+        boolean anyMissing = outOfHorizon;
         List<PendingWeatherWrite> writes = new ArrayList<>();
 
         for (Map<String, Object> seg : segments) {
@@ -128,6 +129,11 @@ public class WeatherAndAlertsController {
             BigDecimal lon = JdbcHelper.decimal(seg.get("longitude"));
             int offsetMin = ((Number) seg.get("estimated_offset_minutes")).intValue();
             Instant validAt = depUtc.plus(offsetMin, ChronoUnit.MINUTES);
+
+            if (outOfHorizon) {
+                writes.add(PendingWeatherWrite.missing(segmentId, lat, lon, validAt));
+                continue;
+            }
 
             try {
                 JsonNode hourly = telemetry.fetchOpenMeteo(lat, lon).path("hourly");
@@ -547,7 +553,7 @@ public class WeatherAndAlertsController {
                 bestIdx = i;
             }
         }
-        return bestIdx;
+        return bestDiff <= 90 ? bestIdx : -1;
     }
 
     private static double haversineKm(double lat1, double lon1, double lat2, double lon2) {

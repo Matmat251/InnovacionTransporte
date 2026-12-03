@@ -95,7 +95,7 @@ public class ExternalTelemetryService {
     public JsonNode fetchOpenMeteo(BigDecimal lat, BigDecimal lon) throws Exception {
         return track("OPEN_METEO", () -> {
             String url = String.format(
-                    "%s?latitude=%s&longitude=%s&hourly=temperature_2m,precipitation,precipitation_probability,wind_speed_10m,visibility,weather_code&forecast_days=3&timezone=UTC",
+                    "%s?latitude=%s&longitude=%s&hourly=temperature_2m,precipitation,precipitation_probability,wind_speed_10m,visibility,weather_code&forecast_days=16&timezone=UTC",
                     openMeteoBaseUrl, lat.toPlainString(), lon.toPlainString()
             );
             String body = weatherClient.get().uri(url).retrieve().body(String.class);

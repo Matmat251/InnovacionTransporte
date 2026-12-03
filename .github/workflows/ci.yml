@@ -76,7 +76,13 @@ jobs:
           java-version: '21'
           cache: maven
           cache-dependency-path: apps/api/pom.xml
-      - name: Compilar y probar contra PostgreSQL 16 real
+      - name: Instalar Python y dependencias de FastAPI para E2E en vivo
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install --no-cache-dir -r services/risk/requirements.txt
+        working-directory: .
+      - name: Compilar y probar contra PostgreSQL 16 real y FastAPI risk en vivo
         env:
           SPRING_DATASOURCE_URL: jdbc:postgresql://localhost:5432/transporte_central
           SPRING_DATASOURCE_USERNAME: transporte_app

@@ -121,17 +121,20 @@
 
     <article class="bg-surface-container-lowest rounded-xl p-space-md border border-outline-variant/40 shadow-sm flex flex-col gap-2">
       <h3 class="text-sm font-semibold text-primary">Registrar Nuevo Pasajero</h3>
+      <p *ngIf="state.isTripReadOnly" class="text-[11px] text-slate-700 bg-slate-100 border border-slate-300 rounded-lg p-2">
+        Registro deshabilitado mientras se inspecciona un viaje histórico.
+      </p>
       <form class="flex flex-col gap-2" (ngSubmit)="state.createPassenger()">
         <div class="grid grid-cols-3 gap-2">
-          <select [(ngModel)]="state.passengerForm.documentType" name="docType" class="h-9 px-2 rounded-lg bg-surface-container-low text-xs">
+          <select [(ngModel)]="state.passengerForm.documentType" name="docType" [disabled]="state.isTripReadOnly" class="h-9 px-2 rounded-lg bg-surface-container-low text-xs disabled:opacity-60">
             <option value="DNI">DNI</option>
             <option value="CE">CE</option>
             <option value="PASAPORTE">PASAPORTE</option>
           </select>
-          <input type="text" [(ngModel)]="state.passengerForm.documentNumber" name="docNum" placeholder="N° documento" required class="col-span-2 h-9 px-2.5 rounded-lg bg-surface-container-low text-xs font-mono" />
+          <input type="text" [(ngModel)]="state.passengerForm.documentNumber" name="docNum" [disabled]="state.isTripReadOnly" placeholder="N° documento" required class="col-span-2 h-9 px-2.5 rounded-lg bg-surface-container-low text-xs font-mono disabled:opacity-60" />
         </div>
-        <input type="text" [(ngModel)]="state.passengerForm.fullName" name="passFullName" placeholder="Nombre completo (ficticio)" required class="h-9 px-2.5 rounded-lg bg-surface-container-low text-xs" />
-        <button type="submit" [disabled]="state.busy" class="h-9 rounded-lg bg-surface-container hover:bg-surface-container-high text-primary text-xs font-semibold">
+        <input type="text" [(ngModel)]="state.passengerForm.fullName" name="passFullName" [disabled]="state.isTripReadOnly" placeholder="Nombre completo (ficticio)" required class="h-9 px-2.5 rounded-lg bg-surface-container-low text-xs disabled:opacity-60" />
+        <button type="submit" [disabled]="state.busy || state.isTripReadOnly" class="h-9 rounded-lg bg-surface-container hover:bg-surface-container-high text-primary text-xs font-semibold disabled:opacity-50 disabled:cursor-not-allowed">
           Guardar pasajero
         </button>
       </form>

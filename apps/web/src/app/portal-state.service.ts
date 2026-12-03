@@ -550,6 +550,7 @@ export class PortalStateService {
   }
 
   createPassenger(): void {
+    if (this.blockIfReadOnly()) return;
     this.busy = true;
     this.http.post<PassengerItem>('/api/v1/passengers', this.passengerForm).subscribe({
       next: (created) => {
