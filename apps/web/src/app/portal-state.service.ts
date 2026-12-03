@@ -807,17 +807,27 @@ export class PortalStateService {
       );
       const senamhi = senList.find((s) => s.segmentId === seg.id || s.checkpointName === seg.checkpointName) || null;
 
-      let status: 'DESPEJADO' | 'TRANSITO_RESTRINGIDO' | 'CERRADO' = 'DESPEJADO';
+      let status: 'DESPEJADO' | 'PRECAUCION_CLIMA' | 'TRANSITO_RESTRINGIDO' | 'CERRADO' = 'DESPEJADO';
       if (alerts.some((a) => a.status === 'CERRADO')) {
         status = 'CERRADO';
-      } else if (
-        alerts.some((a) => a.status === 'TRANSITO_RESTRINGIDO') ||
-        (obs && (Number(obs.precipitationProbPct || 0) >= 60 || (obs.temperatureC !== null && obs.temperatureC !== undefined && Number(obs.temperatureC) <= 3)))
-      ) {
+      } else if (alerts.some((a) => a.status === 'TRANSITO_RESTRINGIDO')) {
         status = 'TRANSITO_RESTRINGIDO';
+      } else if (
+        obs &&
+        (Number(obs.precipitationProbPct || 0) >= 60 ||
+          (obs.temperatureC !== null && obs.temperatureC !== undefined && Number(obs.temperatureC) <= 3))
+      ) {
+        status = 'PRECAUCION_CLIMA';
       }
 
-      const color = status === 'CERRADO' ? '#dc2626' : status === 'TRANSITO_RESTRINGIDO' ? '#d97706' : '#059669';
+      const color =
+        status === 'CERRADO'
+          ? '#dc2626'
+          : status === 'TRANSITO_RESTRINGIDO'
+            ? '#ea580c'
+            : status === 'PRECAUCION_CLIMA'
+              ? '#0284c7'
+              : '#059669';
       return {
         id: seg.id,
         sequenceOrder: seg.sequenceOrder || i + 1,

@@ -283,7 +283,7 @@ export interface ChartNode {
   obs: WeatherObservation | null;
   alerts: RoadAlertItem[];
   senamhi: SenamhiStationMatch | null;
-  status: 'DESPEJADO' | 'TRANSITO_RESTRINGIDO' | 'CERRADO';
+  status: 'DESPEJADO' | 'PRECAUCION_CLIMA' | 'TRANSITO_RESTRINGIDO' | 'CERRADO';
   color: string;
 }
 

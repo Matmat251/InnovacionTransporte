@@ -49,7 +49,9 @@
     <div class="bg-surface-container-lowest rounded-xl p-space-md border border-outline-variant/40 shadow-sm">
       <div class="flex items-center justify-between mb-1">
         <span class="text-[11px] uppercase tracking-wider font-semibold text-secondary">Alertas Viales (SUTRAN/MTC)</span>
-        <span class="px-1.5 py-0.5 rounded text-[10px] font-semibold bg-amber-100 text-amber-900">[Por verificar]</span>
+        <span class="px-1.5 py-0.5 rounded text-[10px] font-semibold" [ngClass]="state.officialSync ? 'bg-emerald-100 text-emerald-900' : 'bg-amber-100 text-amber-900'">
+          [{{ state.officialSync ? 'Verificado' : 'Por verificar' }}]
+        </span>
       </div>
       <div class="text-2xl font-bold text-primary">{{ state.roadAlerts.length }} activas</div>
       <p class="text-[11px] text-secondary mt-1">Tramos cerrados se excluyen con cualquier puntaje IA</p>
@@ -81,9 +83,10 @@
           </span>
         </p>
       </div>
-      <div class="flex items-center gap-3 text-[11px]">
+      <div class="flex flex-wrap items-center gap-3 text-[11px]">
         <span class="inline-flex items-center gap-1"><span class="w-2.5 h-2.5 rounded-full bg-emerald-600 inline-block"></span>Despejado</span>
-        <span class="inline-flex items-center gap-1"><span class="w-2.5 h-2.5 rounded-full bg-amber-600 inline-block"></span>Restringido / Lluvia</span>
+        <span class="inline-flex items-center gap-1"><span class="w-2.5 h-2.5 rounded-full bg-sky-600 inline-block"></span>Precaución clima</span>
+        <span class="inline-flex items-center gap-1"><span class="w-2.5 h-2.5 rounded-full bg-orange-600 inline-block"></span>Tránsito restringido</span>
         <span class="inline-flex items-center gap-1"><span class="w-2.5 h-2.5 rounded-full bg-red-600 inline-block"></span>Cerrado</span>
         <a href="https://idesep.senamhi.gob.pe/portalidesep/idesep_componente_catalogo_geoservicios_wfs.jsp" target="_blank" rel="noopener" class="font-semibold text-primary underline">
           SENAMHI WFS
