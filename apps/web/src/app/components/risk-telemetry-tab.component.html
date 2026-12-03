@@ -225,8 +225,10 @@
           <option value="TRANSITO_RESTRINGIDO">TRANSITO_RESTRINGIDO</option>
           <option value="CERRADO">CERRADO</option>
         </select>
-        <select [(ngModel)]="state.alertForm.originType" name="originType" class="h-9 px-2.5 rounded-lg bg-surface-container-low text-xs">
-          <option value="OFICIAL_MANUAL">OFICIAL_MANUAL (SUTRAN / MTC / SENAMHI)</option>
+        <select [(ngModel)]="state.alertForm.sourceName" name="sourceName" class="h-9 px-2.5 rounded-lg bg-surface-container-low text-xs">
+          <option value="OPERADOR_MANUAL">OPERADOR_MANUAL (Reporte interno)</option>
+          <option value="VERIFICACION_SUTRAN">VERIFICACION_SUTRAN (Confirmado en web)</option>
+          <option value="VERIFICACION_MTC">VERIFICACION_MTC (Boletín oficial)</option>
         </select>
         <input type="text" [(ngModel)]="state.alertForm.description" name="alertDesc" placeholder="Detalle (ej. cierre por deslizamiento)" class="h-9 px-2.5 rounded-lg bg-surface-container-low text-xs" />
         <button type="submit" [disabled]="state.busy" class="sm:col-span-2 h-9 rounded-lg bg-primary text-on-primary text-xs font-semibold">Registrar Alerta Vial</button>
@@ -234,10 +236,19 @@
       <div class="flex flex-col gap-2 max-h-44 overflow-y-auto">
         <div *ngFor="let a of state.roadAlerts" class="p-2.5 rounded-lg bg-surface-container-low flex items-center justify-between gap-2 text-xs">
           <div>
-            <span class="px-1.5 py-0.5 rounded text-[10px] font-bold mr-1.5" [ngClass]="a.status === 'CERRADO' ? 'bg-error-container text-on-error-container' : 'bg-amber-100 text-amber-900'">[{{ a.status }}]</span>
+            <span class="px-1.5 py-0.5 rounded text-[10px] font-bold mr-1.5" [ngClass]="a.status === 'CERRADO' ? 'bg-error-container text-on-error-container' : (a.status === 'DESPEJADO' ? 'bg-emerald-100 text-emerald-900' : 'bg-amber-100 text-amber-900')">[{{ a.status }}]</span>
             <strong>{{ a.checkpointName }}</strong> · {{ a.sourceName }} ({{ a.originType }})
             <p class="text-[11px] text-secondary">{{ a.description || 'Sin descripción' }} · Válido hasta {{ state.formatPeruTime(a.validUntilUtc) }}</p>
           </div>
+          <button
+            *ngIf="a.status !== 'DESPEJADO'"
+            type="button"
+            (click)="state.clearSegmentAlert(a.segmentId)"
+            [disabled]="state.busy"
+            class="px-2.5 py-1 rounded bg-emerald-100 hover:bg-emerald-200 text-emerald-900 text-[10px] font-bold shrink-0"
+          >
+            Marcar despejado
+          </button>
         </div>
         <p *ngIf="state.roadAlerts.length === 0" class="text-xs text-secondary">No hay alertas viales activas para esta ruta.</p>
       </div>

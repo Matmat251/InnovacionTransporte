@@ -78,7 +78,7 @@ export class PortalStateService {
 
   alertForm = {
     segmentId: '',
-    sourceName: 'SUTRAN',
+    sourceName: 'OPERADOR_MANUAL',
     status: 'CERRADO',
     originType: 'OFICIAL_MANUAL',
     description: '',
@@ -309,11 +309,38 @@ export class PortalStateService {
     this.http.post('/api/v1/road-alerts', { ...this.alertForm, validUntilUtc }).subscribe({
       next: () => {
         this.busy = false;
-        this.infoMessage = 'Alerta vial registrada.';
+        this.simulation = null;
+        this.alertForm.description = '';
+        this.infoMessage = this.alertForm.status === 'DESPEJADO'
+          ? 'Tramo marcado como DESPEJADO y alertas previas cerradas.'
+          : 'Alerta vial registrada.';
         if (this.selectedTrip) this.loadRoadAlerts(this.selectedTrip.routeId);
       },
       error: (err) => this.handleError(err, 'Error al registrar alerta vial.'),
     });
+  }
+
+  clearSegmentAlert(segmentId: string): void {
+    this.busy = true;
+    const validUntilUtc = new Date(Date.now() + 6 * 3600 * 1000).toISOString();
+    this.http
+      .post('/api/v1/road-alerts', {
+        segmentId,
+        sourceName: 'OPERADOR_MANUAL',
+        status: 'DESPEJADO',
+        originType: 'OFICIAL_MANUAL',
+        description: 'Tramo despejado por operador',
+        validUntilUtc,
+      })
+      .subscribe({
+        next: () => {
+          this.busy = false;
+          this.simulation = null;
+          this.infoMessage = 'Tramo marcado como DESPEJADO y cierres previos cerrados.';
+          if (this.selectedTrip) this.loadRoadAlerts(this.selectedTrip.routeId);
+        },
+        error: (err) => this.handleError(err, 'No se pudo marcar el tramo como despejado.'),
+      });
   }
 
   syncOfficialSources(): void {
